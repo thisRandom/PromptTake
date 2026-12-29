@@ -1,300 +1,44 @@
 package app.prompttake
 
-import android.content.ContentUris
-import android.content.ContentValues
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.media.MediaRecorder
-import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
 import android.os.SystemClock
-import android.provider.MediaStore
-import androidx.annotation.RequiresApi
 import java.io.File
-import java.io.FileInputStream
 import java.io.IOException
 
+/**
+ * 录音存储层：全部保存在 App 内部私有目录 `filesDir/recordings/<项目目录>/` 下。
+ * 不经过 MediaStore、无需存储权限，不会触发 (1) 去重或外部同名文件冲突。
+ */
 object AudioStorage {
-    const val SUBFOLDER = "Teleprompter"
-    const val MIME_TYPE_M4A = "audio/mp4"
-    val RELATIVE_DIR: String = "${Environment.DIRECTORY_MUSIC}/$SUBFOLDER/"
-    internal val RELATIVE_DIR_NO_SLASH: String = "${Environment.DIRECTORY_MUSIC}/$SUBFOLDER"
+    private const val ROOT_DIR_NAME = "recordings"
+    private const val DEFAULT_FOLDER_NAME = "default"
+    const val EXPORT_SUBFOLDER = "PromptTake"
 
-    fun listRecordings(context: Context): Map<String, RecordingInfo> {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            listRecordingsMediaStore(context)
-        } else {
-            listRecordingsLegacy()
-        }
+    private fun projectDir(context: Context, projectFolderName: String): File {
+        val clean = projectFolderName.trim().trim('/', '\\')
+        val folder = if (clean.isEmpty()) DEFAULT_FOLDER_NAME else clean
+        return File(File(context.filesDir, ROOT_DIR_NAME), folder)
     }
 
-    fun saveRecording(
+    fun listRecordings(
         context: Context,
-        segmentName: String,
-        tempFile: File,
-        fallbackDurationMs: Long
-    ): Result<RecordingInfo> {
-        if (!tempFile.exists() || tempFile.length() <= 0L) {
-            return Result.failure(IOException("录音临时文件为空"))
-        }
-        val measuredDuration = readDurationMs(tempFile).let {
-            if (it > 0L) it else fallbackDurationMs.coerceAtLeast(0L)
-        }
-        val fileName = "$segmentName.m4a"
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            saveRecordingMediaStore(context, segmentName, fileName, tempFile, measuredDuration)
-        } else {
-            saveRecordingLegacy(context, segmentName, fileName, tempFile, measuredDuration)
-        }
-    }
-
-    fun renameRecording(
-        context: Context,
-        oldName: String,
-        newName: String
-    ): Result<Unit> {
-        if (oldName == newName) return Result.success(Unit)
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            renameRecordingMediaStore(context, "$oldName.m4a", "$newName.m4a")
-        } else {
-            renameRecordingLegacy(context, "$oldName.m4a", "$newName.m4a")
-        }
-    }
-
-    fun deleteRecording(context: Context, segmentName: String): Result<Unit> {
-        val fileName = "$segmentName.m4a"
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            deleteRecordingMediaStore(context, fileName)
-        } else {
-            deleteRecordingLegacy(context, fileName)
-        }
-    }
-
-    @RequiresApi(Build.VERSION_CODES.Q)
-    private fun listRecordingsMediaStore(context: Context): Map<String, RecordingInfo> {
-        val result = LinkedHashMap<String, RecordingInfo>()
-        val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        val projection = arrayOf(
-            MediaStore.Audio.Media._ID,
-            MediaStore.Audio.Media.DISPLAY_NAME,
-            MediaStore.Audio.Media.DURATION,
-            MediaStore.Audio.Media.SIZE
-        )
-        val selection =
-            "(${MediaStore.Audio.Media.RELATIVE_PATH} = ? OR ${MediaStore.Audio.Media.RELATIVE_PATH} = ?) " +
-                "AND ${MediaStore.Audio.Media.IS_PENDING} = 0"
-        val selectionArgs = arrayOf(RELATIVE_DIR, RELATIVE_DIR_NO_SLASH)
-        val sortOrder = "${MediaStore.Audio.Media.DATE_MODIFIED} DESC"
-
-        try {
-            context.contentResolver.query(
-                collection,
-                projection,
-                selection,
-                selectionArgs,
-                sortOrder
-            )?.use { cursor ->
-                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
-                val durCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
-                val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
-
-                while (cursor.moveToNext()) {
-                    val displayName = cursor.getString(nameCol) ?: continue
-                    if (!displayName.endsWith(".m4a", ignoreCase = true)) continue
-                    val segName = displayName.dropLast(4)
-                    if (segName.isEmpty() || result.containsKey(segName)) continue
-
-                    val size = cursor.getLong(sizeCol)
-                    if (size <= 0L) continue
-
-                    val id = cursor.getLong(idCol)
-                    val uri = ContentUris.withAppendedId(collection, id)
-                    val storeDuration = cursor.getLong(durCol)
-                    val durationMs = if (storeDuration > 0L) {
-                        storeDuration
-                    } else {
-                        readDurationMs(context, uri)
-                    }
-
-                    result[segName] = RecordingInfo(
-                        name = segName,
-                        fileName = displayName,
-                        uri = uri,
-                        durationMs = durationMs,
-                        sizeBytes = size
-                    )
-                }
-            }
-        } catch (_: Exception) {
-            // Return whatever was successfully scanned
-        }
-        return result
-    }
-
-    @RequiresApi(Build.VERSION_CODES.Q)
-    private fun findMediaStoreUris(context: Context, fileName: String): List<Uri> {
-        val uris = mutableListOf<Uri>()
-        val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        val projection = arrayOf(MediaStore.Audio.Media._ID)
-        val selection =
-            "${MediaStore.Audio.Media.DISPLAY_NAME} = ? AND " +
-                "(${MediaStore.Audio.Media.RELATIVE_PATH} = ? OR ${MediaStore.Audio.Media.RELATIVE_PATH} = ?)"
-        val selectionArgs = arrayOf(fileName, RELATIVE_DIR, RELATIVE_DIR_NO_SLASH)
-
-        context.contentResolver.query(
-            collection,
-            projection,
-            selection,
-            selectionArgs,
-            null
-        )?.use { cursor ->
-            val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-            while (cursor.moveToNext()) {
-                uris.add(ContentUris.withAppendedId(collection, cursor.getLong(idCol)))
-            }
-        }
-        return uris
-    }
-
-    @RequiresApi(Build.VERSION_CODES.Q)
-    private fun saveRecordingMediaStore(
-        context: Context,
-        segmentName: String,
-        fileName: String,
-        tempFile: File,
-        durationMs: Long
-    ): Result<RecordingInfo> {
-        val resolver = context.contentResolver
-        val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-
-        // Remove previous recording of the same segment so overwrite keeps the exact name
-        val existingUris = try {
-            findMediaStoreUris(context, fileName)
-        } catch (e: Exception) {
-            return Result.failure(e)
-        }
-
-        for (existing in existingUris) {
-            try {
-                resolver.delete(existing, null, null)
-            } catch (e: SecurityException) {
-                return Result.failure(
-                    IOException("无法覆盖已存在的外部文件 $RELATIVE_DIR$fileName，请先在文件管理中删除或改名。", e)
-                )
-            }
-        }
-
-        val values = ContentValues().apply {
-            put(MediaStore.Audio.Media.DISPLAY_NAME, fileName)
-            put(MediaStore.Audio.Media.MIME_TYPE, MIME_TYPE_M4A)
-            put(MediaStore.Audio.Media.RELATIVE_PATH, RELATIVE_DIR)
-            put(MediaStore.Audio.Media.IS_PENDING, 1)
-            if (durationMs > 0L) {
-                put(MediaStore.Audio.Media.DURATION, durationMs)
-            }
-        }
-
-        val uri = resolver.insert(collection, values)
-            ?: return Result.failure(IOException("无法在 $RELATIVE_DIR 创建音频文件"))
-
-        return try {
-            resolver.openOutputStream(uri, "w")?.use { output ->
-                FileInputStream(tempFile).use { input ->
-                    input.copyTo(output)
-                }
-                output.flush()
-            } ?: throw IOException("无法打开音频输出流")
-
-            val doneValues = ContentValues().apply {
-                put(MediaStore.Audio.Media.IS_PENDING, 0)
-                if (durationMs > 0L) {
-                    put(MediaStore.Audio.Media.DURATION, durationMs)
-                }
-            }
-            resolver.update(uri, doneValues, null, null)
-
-            Result.success(
-                RecordingInfo(
-                    name = segmentName,
-                    fileName = fileName,
-                    uri = uri,
-                    durationMs = durationMs,
-                    sizeBytes = tempFile.length()
-                )
-            )
-        } catch (e: Exception) {
-            try {
-                resolver.delete(uri, null, null)
-            } catch (_: Exception) {
-            }
-            Result.failure(e)
-        }
-    }
-
-    @RequiresApi(Build.VERSION_CODES.Q)
-    private fun renameRecordingMediaStore(
-        context: Context,
-        oldFileName: String,
-        newFileName: String
-    ): Result<Unit> {
-        val resolver = context.contentResolver
-        return try {
-            val oldUris = findMediaStoreUris(context, oldFileName)
-            if (oldUris.isEmpty()) return Result.success(Unit)
-
-            val conflictUris = findMediaStoreUris(context, newFileName)
-            for (conflict in conflictUris) {
-                resolver.delete(conflict, null, null)
-            }
-
-            val values = ContentValues().apply {
-                put(MediaStore.Audio.Media.DISPLAY_NAME, newFileName)
-            }
-            val updated = resolver.update(oldUris.first(), values, null, null)
-            if (updated > 0) {
-                Result.success(Unit)
-            } else {
-                Result.failure(IOException("重命名音频文件失败"))
-            }
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    @RequiresApi(Build.VERSION_CODES.Q)
-    private fun deleteRecordingMediaStore(context: Context, fileName: String): Result<Unit> {
-        return try {
-            val uris = findMediaStoreUris(context, fileName)
-            for (uri in uris) {
-                context.contentResolver.delete(uri, null, null)
-            }
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    @Suppress("DEPRECATION")
-    internal fun legacyMusicDir(): File {
-        val musicRoot = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
-        return File(musicRoot, SUBFOLDER)
-    }
-
-    private fun listRecordingsLegacy(): Map<String, RecordingInfo> {
-        val dir = legacyMusicDir()
+        projectFolderName: String = ""
+    ): Map<String, RecordingInfo> {
+        val dir = projectDir(context, projectFolderName)
         if (!dir.exists() || !dir.isDirectory) return emptyMap()
-        val files = dir.listFiles() ?: return emptyMap()
+        val files = dir.listFiles()?.sortedByDescending { it.lastModified() } ?: return emptyMap()
         val result = LinkedHashMap<String, RecordingInfo>()
         for (file in files) {
             if (!file.isFile || file.length() <= 0L) continue
             if (!file.name.endsWith(".m4a", ignoreCase = true)) continue
             val segName = file.name.dropLast(4)
-            if (segName.isEmpty()) continue
+            if (segName.isEmpty() || result.containsKey(segName)) continue
             result[segName] = RecordingInfo(
                 name = segName,
                 fileName = file.name,
@@ -306,32 +50,43 @@ object AudioStorage {
         return result
     }
 
-    private fun saveRecordingLegacy(
+    fun saveRecording(
         context: Context,
+        projectFolderName: String = "",
         segmentName: String,
-        fileName: String,
         tempFile: File,
-        durationMs: Long
+        fallbackDurationMs: Long
     ): Result<RecordingInfo> {
+        if (!tempFile.exists() || tempFile.length() <= 0L) {
+            return Result.failure(IOException("录音临时文件为空"))
+        }
+        val measuredDuration = readDurationMs(tempFile).let {
+            if (it > 0L) it else fallbackDurationMs.coerceAtLeast(0L)
+        }
+        val fileName = "$segmentName.m4a"
         return try {
-            val dir = legacyMusicDir()
+            val dir = projectDir(context, projectFolderName)
             if (!dir.exists() && !dir.mkdirs()) {
-                return Result.failure(IOException("无法创建目录 ${dir.absolutePath}"))
+                return Result.failure(IOException("无法创建项目录音目录"))
             }
             val target = File(dir, fileName)
-            tempFile.copyTo(target, overwrite = true)
-            MediaScannerConnection.scanFile(
-                context,
-                arrayOf(target.absolutePath),
-                arrayOf(MIME_TYPE_M4A),
-                null
-            )
+            val staging = File(dir, ".$segmentName.tmp")
+            try {
+                tempFile.copyTo(staging, overwrite = true)
+                if (!staging.renameTo(target)) {
+                    tempFile.copyTo(target, overwrite = true)
+                    staging.delete()
+                }
+            } catch (e: Exception) {
+                staging.delete()
+                throw e
+            }
             Result.success(
                 RecordingInfo(
                     name = segmentName,
                     fileName = fileName,
                     uri = Uri.fromFile(target),
-                    durationMs = durationMs,
+                    durationMs = measuredDuration,
                     sizeBytes = target.length()
                 )
             )
@@ -340,47 +95,76 @@ object AudioStorage {
         }
     }
 
-    private fun renameRecordingLegacy(
+    fun renameRecording(
         context: Context,
-        oldFileName: String,
-        newFileName: String
+        projectFolderName: String = "",
+        oldName: String,
+        newName: String
     ): Result<Unit> {
+        if (oldName == newName) return Result.success(Unit)
         return try {
-            val dir = legacyMusicDir()
-            val oldFile = File(dir, oldFileName)
+            val dir = projectDir(context, projectFolderName)
+            val oldFile = File(dir, "$oldName.m4a")
             if (!oldFile.exists()) return Result.success(Unit)
-            val newFile = File(dir, newFileName)
+            val newFile = File(dir, "$newName.m4a")
             if (newFile.exists()) {
                 newFile.delete()
             }
             if (!oldFile.renameTo(newFile)) {
                 return Result.failure(IOException("重命名音频文件失败"))
             }
-            MediaScannerConnection.scanFile(
-                context,
-                arrayOf(oldFile.absolutePath, newFile.absolutePath),
-                arrayOf(MIME_TYPE_M4A, MIME_TYPE_M4A),
-                null
-            )
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
-    private fun deleteRecordingLegacy(context: Context, fileName: String): Result<Unit> {
+    fun deleteRecording(
+        context: Context,
+        projectFolderName: String = "",
+        segmentName: String
+    ): Result<Unit> {
         return try {
-            val file = File(legacyMusicDir(), fileName)
+            val file = File(projectDir(context, projectFolderName), "$segmentName.m4a")
             if (file.exists()) {
                 file.delete()
-                MediaScannerConnection.scanFile(
-                    context,
-                    arrayOf(file.absolutePath),
-                    arrayOf(MIME_TYPE_M4A),
-                    null
-                )
             }
             Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * 删除项目关联的全部录音文件：
+     * - 独立子目录项目：直接递归删除整个项目文件夹。
+     * - 兼容空 folderName 项目：仅删除 segmentNames 对应的 .m4a 文件。
+     */
+    fun deleteProjectRecordings(
+        context: Context,
+        projectFolderName: String,
+        segmentNames: List<String>
+    ): Result<Int> {
+        return try {
+            val dir = projectDir(context, projectFolderName)
+            if (!dir.exists() || !dir.isDirectory) return Result.success(0)
+            if (projectFolderName.isNotBlank()) {
+                val count = dir.listFiles()?.count { it.isFile } ?: 0
+                dir.deleteRecursively()
+                Result.success(count)
+            } else {
+                val targetSet = segmentNames.map { it.lowercase() }.toSet()
+                var deleted = 0
+                dir.listFiles()?.forEach { file ->
+                    if (file.isFile && file.name.endsWith(".m4a", ignoreCase = true)) {
+                        val segName = file.name.dropLast(4).lowercase()
+                        if (segName in targetSet && file.delete()) {
+                            deleted++
+                        }
+                    }
+                }
+                Result.success(deleted)
+            }
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -390,22 +174,6 @@ object AudioStorage {
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(file.absolutePath)
-            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                ?.toLongOrNull() ?: 0L
-        } catch (_: Exception) {
-            0L
-        } finally {
-            try {
-                retriever.release()
-            } catch (_: Exception) {
-            }
-        }
-    }
-
-    private fun readDurationMs(context: Context, uri: Uri): Long {
-        val retriever = MediaMetadataRetriever()
-        return try {
-            retriever.setDataSource(context, uri)
             retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull() ?: 0L
         } catch (_: Exception) {
@@ -499,7 +267,6 @@ class AudioRecorder {
                 Result.success(CompletedTake(tempFile = currentFile, elapsedMs = elapsed))
             }
         } catch (e: RuntimeException) {
-            // Common when stop() is called immediately after start()
             try {
                 currentRecorder.reset()
                 currentRecorder.release()

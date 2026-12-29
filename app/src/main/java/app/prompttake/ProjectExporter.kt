@@ -38,10 +38,10 @@ data class ExportResult(
 object ProjectExporter {
     const val MIME_TYPE_ZIP = "application/zip"
     private const val TRANSCRIPT_FILE_NAME = "全文稿件.txt"
-    private val DOWNLOAD_FALLBACK_DIR: String =
-        "${Environment.DIRECTORY_DOWNLOADS}/${AudioStorage.SUBFOLDER}/"
-    private val DOWNLOAD_FALLBACK_DIR_NO_SLASH: String =
-        "${Environment.DIRECTORY_DOWNLOADS}/${AudioStorage.SUBFOLDER}"
+    private val EXPORT_DOWNLOAD_DIR: String =
+        "${Environment.DIRECTORY_DOWNLOADS}/${AudioStorage.EXPORT_SUBFOLDER}/"
+    private val EXPORT_DOWNLOAD_DIR_NO_SLASH: String =
+        "${Environment.DIRECTORY_DOWNLOADS}/${AudioStorage.EXPORT_SUBFOLDER}"
     private val dateTimeFormatter: DateTimeFormatter =
         DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US)
 
@@ -187,30 +187,12 @@ object ProjectExporter {
         segments: List<ScriptSegment>,
         recordings: Map<String, RecordingInfo>
     ): Result<ExportResult> {
-        // First try Music/Teleprompter/ via MediaStore.Files as requested.
-        // On Android 11+ (API 30+), Scoped Storage may reject non-audio MIME types in Music/;
-        // when that happens, fall back seamlessly to shared Download/Teleprompter/ via MediaStore.Downloads.
-        val preferredCollection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        val preferredAttempt = writeZipToMediaStoreCollection(
-            context = context,
-            collection = preferredCollection,
-            relativeDir = AudioStorage.RELATIVE_DIR,
-            relativeDirNoSlash = AudioStorage.RELATIVE_DIR_NO_SLASH,
-            fileName = fileName,
-            transcriptText = transcriptText,
-            segments = segments,
-            recordings = recordings
-        )
-        if (preferredAttempt.isSuccess) {
-            return preferredAttempt
-        }
-
-        val fallbackCollection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         return writeZipToMediaStoreCollection(
             context = context,
-            collection = fallbackCollection,
-            relativeDir = DOWNLOAD_FALLBACK_DIR,
-            relativeDirNoSlash = DOWNLOAD_FALLBACK_DIR_NO_SLASH,
+            collection = collection,
+            relativeDir = EXPORT_DOWNLOAD_DIR,
+            relativeDirNoSlash = EXPORT_DOWNLOAD_DIR_NO_SLASH,
             fileName = fileName,
             transcriptText = transcriptText,
             segments = segments,
@@ -299,6 +281,7 @@ object ProjectExporter {
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun exportZipLegacy(
         context: Context,
         fileName: String,
@@ -306,7 +289,8 @@ object ProjectExporter {
         segments: List<ScriptSegment>,
         recordings: Map<String, RecordingInfo>
     ): Result<ExportResult> {
-        val dir = AudioStorage.legacyMusicDir()
+        val downloadsRoot = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        val dir = File(downloadsRoot, AudioStorage.EXPORT_SUBFOLDER)
         if (!dir.exists() && !dir.mkdirs()) {
             return Result.failure(IOException("无法创建目录 ${dir.absolutePath}"))
         }
@@ -335,7 +319,7 @@ object ProjectExporter {
             Result.success(
                 ExportResult(
                     fileName = fileName,
-                    displayPath = "${AudioStorage.RELATIVE_DIR}$fileName",
+                    displayPath = "$EXPORT_DOWNLOAD_DIR$fileName",
                     shareUri = shareUri,
                     includedAudioCount = includedCount,
                     totalSegmentCount = segments.size

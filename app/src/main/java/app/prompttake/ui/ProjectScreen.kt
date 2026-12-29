@@ -1,14 +1,10 @@
 package app.prompttake.ui
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -18,48 +14,63 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.FilledTonalButton as M3FilledTonalButton
-import androidx.compose.material3.Text as M3Text
-import androidx.compose.material3.TextButton as M3TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.prompttake.AudioStorage
 import app.prompttake.RecordingInfo
 import app.prompttake.ScriptParser
 import app.prompttake.ScriptSegment
+import top.yukonga.miuix.kmp.basic.Button as MiuixButton
 import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card as MiuixCard
 import top.yukonga.miuix.kmp.basic.HorizontalDivider as MiuixHorizontalDivider
+import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
+import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
+import top.yukonga.miuix.kmp.basic.ListPopupColumn
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.Scaffold as MiuixScaffold
-import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
+import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.basic.ArrowRight
+import top.yukonga.miuix.kmp.overlay.OverlayListPopup
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.overScrollVertical
+import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 /**
  * 项目分镜管理页：
- * - 顶部汇总卡集成动画完成度圆环与进度条；
- * - 分镜列表支持交错入场、增删 animateItem 位置重排与卡片按压回弹；
- * - 空分镜与未录状态提供柔和空态视觉与引导文案。
+ * - 可折叠大标题 TopAppBar + 右上角 OverlayListPopup 更多菜单；
+ * - LazyColumn 绑定 overScrollVertical + scrollEndHaptic + 透明底部小白条留白；
+ * - 纯 Miuix 卡片与按钮，精简文案。
  */
 @Composable
 fun ProjectScreen(
@@ -68,8 +79,9 @@ fun ProjectScreen(
     recordings: Map<String, RecordingInfo>,
     playingSegmentName: String?,
     isExporting: Boolean,
+    onBack: () -> Unit,
     onRequestRenameProject: () -> Unit,
-    onRequestCloseProject: () -> Unit,
+    onRequestDeleteProject: () -> Unit,
     onRequestExportZip: () -> Unit,
     onRequestAddSegment: () -> Unit,
     onOpenSegment: (ScriptSegment) -> Unit,
@@ -78,9 +90,15 @@ fun ProjectScreen(
     onTogglePlay: (ScriptSegment) -> Unit,
     onRefreshRecordings: () -> Unit
 ) {
+    BackHandler(onBack = onBack)
+
     val colors = MiuixTheme.colorScheme
+    val scrollBehavior = MiuixScrollBehavior()
+    var showMoreMenu by remember { mutableStateOf(false) }
+
     val recordedCount = segments.count { recordings.containsKey(it.name) }
     val seenCardIds = remember(projectName) { mutableSetOf<String>() }
+    val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     val animatedRecorded by animateIntAsState(
         targetValue = recordedCount,
@@ -106,26 +124,55 @@ fun ProjectScreen(
 
     MiuixScaffold(
         modifier = Modifier.fillMaxSize(),
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            SmallTopAppBar(
+            TopAppBar(
                 title = projectName.ifBlank { ScriptParser.defaultProjectName() },
+                scrollBehavior = scrollBehavior,
+                navigationIcon = {
+                    MiuixIconButton(onClick = onBack) {
+                        BackIcon(color = colors.onSurface)
+                    }
+                },
                 actions = {
-                    Row(
-                        modifier = Modifier.padding(end = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        M3TextButton(
-                            onClick = onRequestRenameProject,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    Box {
+                        MiuixIconButton(
+                            onClick = { showMoreMenu = true },
+                            holdDownState = showMoreMenu
                         ) {
-                            M3Text("改项目名", fontSize = 13.sp, color = colors.primary)
+                            MoreIcon(color = colors.onSurface)
                         }
-                        M3TextButton(
-                            onClick = onRequestCloseProject,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                        OverlayListPopup(
+                            show = showMoreMenu,
+                            alignment = PopupPositionProvider.Align.TopEnd,
+                            onDismissRequest = { showMoreMenu = false }
                         ) {
-                            M3Text("关闭项目", fontSize = 13.sp, color = RecordRed)
+                            ListPopupColumn {
+                                PopupMenuItem(
+                                    label = "重命名项目",
+                                    color = colors.onSurfaceContainer,
+                                    onClick = {
+                                        showMoreMenu = false
+                                        onRequestRenameProject()
+                                    }
+                                )
+                                PopupMenuItem(
+                                    label = "刷新状态",
+                                    color = colors.onSurfaceContainer,
+                                    onClick = {
+                                        showMoreMenu = false
+                                        onRefreshRecordings()
+                                    }
+                                )
+                                PopupMenuItem(
+                                    label = "删除项目",
+                                    color = RecordRed,
+                                    onClick = {
+                                        showMoreMenu = false
+                                        onRequestDeleteProject()
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -135,12 +182,14 @@ fun ProjectScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .nestedScroll(scrollBehavior.nestedScrollConnection)
+                .overScrollVertical()
+                .scrollEndHaptic(hapticFeedbackType = HapticFeedbackType.TextHandleMove),
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = 12.dp,
-                bottom = 28.dp
+                top = innerPadding.calculateTopPadding() + 12.dp,
+                bottom = navBottomPadding + 28.dp
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -150,7 +199,7 @@ fun ProjectScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -164,9 +213,9 @@ fun ProjectScreen(
 
                             Column(
                                 modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                M3Text(
+                                MiuixText(
                                     text = "已录 $animatedRecorded / 共 $animatedTotal 镜",
                                     color = colors.onSurfaceContainer,
                                     style = TextStyle(
@@ -175,18 +224,10 @@ fun ProjectScreen(
                                         fontFeatureSettings = "tnum"
                                     )
                                 )
-                                MiuixText(
-                                    text = "目录：${AudioStorage.RELATIVE_DIR}",
-                                    color = colors.onSurfaceVariantSummary,
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                // 平滑过渡完成度胶囊进度条
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(5.dp)
+                                        .height(6.dp)
                                         .clip(RoundedCornerShape(999.dp))
                                         .background(colors.dividerLine.copy(alpha = 0.55f))
                                 ) {
@@ -198,33 +239,6 @@ fun ProjectScreen(
                                             .background(progressBarColor)
                                     )
                                 }
-                            }
-
-                            M3TextButton(
-                                onClick = onRefreshRecordings,
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                M3Text("刷新状态", fontSize = 13.sp, color = colors.primary)
-                            }
-                        }
-
-                        AnimatedVisibility(
-                            visible = segments.isNotEmpty() && recordedCount == 0,
-                            enter = expandVertically(PromptMotion.SpringIntSize) + fadeIn(tween(PromptMotion.MICRO_MS)),
-                            exit = shrinkVertically(tween(PromptMotion.MICRO_MS)) + fadeOut(tween(PromptMotion.MICRO_MS))
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(colors.primary.copy(alpha = 0.08f))
-                                    .padding(horizontal = 10.dp, vertical = 7.dp)
-                            ) {
-                                MiuixText(
-                                    text = "尚未开始录制，点击下方任意分镜即可进入暗色提词页开录。",
-                                    color = colors.primary,
-                                    fontSize = 12.sp
-                                )
                             }
                         }
 
@@ -238,11 +252,11 @@ fun ProjectScreen(
                                 enabled = segments.isNotEmpty() && !isExporting,
                                 colors = MiuixButtonDefaults.textButtonColorsPrimary(),
                                 modifier = Modifier
-                                    .weight(1.2f)
+                                    .weight(1.15f)
                                     .pressBounce(enabled = segments.isNotEmpty() && !isExporting)
                             )
                             MiuixTextButton(
-                                text = "+ 新建分镜",
+                                text = "新建分镜",
                                 onClick = onRequestAddSegment,
                                 enabled = !isExporting,
                                 colors = MiuixButtonDefaults.textButtonColors(),
@@ -269,34 +283,26 @@ fun ProjectScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 24.dp, vertical = 28.dp),
+                                .padding(horizontal = 24.dp, vertical = 32.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             EmptyShotVisual(
                                 accentColor = colors.primary,
                                 mutedColor = colors.onSurfaceVariantSummary,
-                                modifier = Modifier.size(76.dp)
+                                modifier = Modifier.size(72.dp)
                             )
                             MiuixText(
-                                text = "当前项目还没有分镜",
+                                text = "暂无分镜",
                                 color = colors.onSurfaceContainer,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
-                            MiuixText(
-                                text = "可以点击下方按钮手动添加单镜，或点击右上角「关闭项目」重新粘贴整篇稿件。",
-                                color = colors.onSurfaceVariantSummary,
-                                fontSize = 13.sp,
-                                lineHeight = 19.sp
-                            )
                             MiuixTextButton(
-                                text = "+ 添加第一镜",
+                                text = "添加分镜",
                                 onClick = onRequestAddSegment,
                                 colors = MiuixButtonDefaults.textButtonColorsPrimary(),
-                                modifier = Modifier
-                                    .padding(top = 4.dp)
-                                    .pressBounce()
+                                modifier = Modifier.pressBounce()
                             )
                         }
                     }
@@ -335,8 +341,32 @@ fun ProjectScreen(
     }
 }
 
+@Composable
+private fun PopupMenuItem(
+    label: String,
+    color: Color,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        MiuixText(
+            text = label,
+            color = color,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
 /**
- * 单个分镜卡片：支持按压缩放与轻高亮反馈、状态胶囊动画以及快捷编辑/删除/回听。
+ * 单个分镜卡片：纯 Miuix 按钮与箭头指示，按压弹簧反馈。
  */
 @Composable
 private fun SegmentCard(
@@ -351,7 +381,7 @@ private fun SegmentCard(
 ) {
     val colors = MiuixTheme.colorScheme
     val cardInteraction = remember { MutableInteractionSource() }
-    val playInteraction = remember { MutableInteractionSource() }
+    val compactPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
 
     MiuixCard(
         modifier = Modifier
@@ -372,7 +402,7 @@ private fun SegmentCard(
                     onClick = onOpen
                 )
                 .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -418,53 +448,92 @@ private fun SegmentCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                M3TextButton(
+                MiuixButton(
                     onClick = onEdit,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    cornerRadius = 10.dp,
+                    minWidth = 0.dp,
+                    minHeight = 32.dp,
+                    insideMargin = compactPadding,
+                    colors = MiuixButtonDefaults.buttonColors(
+                        color = colors.secondaryVariant,
+                        contentColor = colors.onSurfaceContainer
+                    ),
+                    modifier = Modifier.pressBounce()
                 ) {
-                    M3Text("编辑", fontSize = 13.sp, color = colors.primary)
+                    MiuixText(
+                        text = "编辑",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.onSurfaceContainer
+                    )
                 }
 
-                M3TextButton(
+                MiuixButton(
                     onClick = onDelete,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    cornerRadius = 10.dp,
+                    minWidth = 0.dp,
+                    minHeight = 32.dp,
+                    insideMargin = compactPadding,
+                    colors = MiuixButtonDefaults.buttonColors(
+                        color = RecordRed.copy(alpha = 0.10f),
+                        contentColor = RecordRed
+                    ),
+                    modifier = Modifier.pressBounce()
                 ) {
-                    M3Text("删除", fontSize = 13.sp, color = RecordRed)
+                    MiuixText(
+                        text = "删除",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = RecordRed
+                    )
                 }
 
                 if (recording != null) {
-                    M3FilledTonalButton(
+                    val playBg = if (isPlaying) colors.primary else colors.primary.copy(alpha = 0.12f)
+                    val playFg = if (isPlaying) colors.onPrimary else colors.primary
+                    MiuixButton(
                         onClick = onTogglePlay,
-                        interactionSource = playInteraction,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                        modifier = Modifier.pressScaleAndHighlight(
-                            interactionSource = playInteraction,
-                            pressedScale = PromptMotion.PRESS_SCALE_BUTTON,
-                            highlightColor = colors.onSurfaceContainer,
-                            highlightShape = RoundedCornerShape(999.dp)
-                        )
+                        cornerRadius = 10.dp,
+                        minWidth = 0.dp,
+                        minHeight = 32.dp,
+                        insideMargin = compactPadding,
+                        colors = MiuixButtonDefaults.buttonColors(
+                            color = playBg,
+                            contentColor = playFg
+                        ),
+                        modifier = Modifier.pressBounce()
                     ) {
                         if (isPlaying) {
-                            StopGlyph(color = colors.onSurfaceContainer, sizeDp = 9f)
+                            StopGlyph(color = playFg, sizeDp = 9f)
                             Spacer(modifier = Modifier.width(6.dp))
-                            M3Text("停止", fontSize = 13.sp)
+                            MiuixText(
+                                text = "停止",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = playFg
+                            )
                         } else {
-                            PlayGlyph(color = colors.onSurfaceContainer, sizeDp = 10f)
+                            PlayGlyph(color = playFg, sizeDp = 10f)
                             Spacer(modifier = Modifier.width(6.dp))
-                            M3Text("回听", fontSize = 13.sp)
+                            MiuixText(
+                                text = "回听",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = playFg
+                            )
                         }
                     }
                 }
 
                 Spacer(modifier = Modifier.weight(1f))
 
-                MiuixText(
-                    text = "进入提词 →",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = colors.primary
+                MiuixIcon(
+                    imageVector = MiuixIcons.Basic.ArrowRight,
+                    contentDescription = null,
+                    tint = colors.onSurfaceVariantActions,
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }

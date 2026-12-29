@@ -13,14 +13,13 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,21 +28,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ButtonDefaults as M3ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton as M3FilledTonalButton
-import androidx.compose.material3.HorizontalDivider as M3HorizontalDivider
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton as M3OutlinedButton
-import androidx.compose.material3.Scaffold as M3Scaffold
-import androidx.compose.material3.Slider as M3Slider
-import androidx.compose.material3.SliderState
-import androidx.compose.material3.Surface as M3Surface
-import androidx.compose.material3.Text as M3Text
-import androidx.compose.material3.TextButton as M3TextButton
-import androidx.compose.material3.TopAppBar as M3TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -73,6 +57,18 @@ import app.prompttake.TeleprompterSettings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.Button as MiuixButton
+import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
+import top.yukonga.miuix.kmp.basic.HorizontalDivider as MiuixHorizontalDivider
+import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
+import top.yukonga.miuix.kmp.basic.LinearProgressIndicator as MiuixLinearProgressIndicator
+import top.yukonga.miuix.kmp.basic.ProgressIndicatorDefaults
+import top.yukonga.miuix.kmp.basic.Scaffold as MiuixScaffold
+import top.yukonga.miuix.kmp.basic.Slider as MiuixSlider
+import top.yukonga.miuix.kmp.basic.SmallTopAppBar
+import top.yukonga.miuix.kmp.basic.Surface as MiuixSurface
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.roundToInt
 
 private data class RetainedShot(
@@ -82,13 +78,12 @@ private data class RetainedShot(
 )
 
 /**
- * 暗色高对比提词与录音页：
- * - 切镜时稿件区与顶栏镜名/进度按方向横向滑动+淡入；
- * - 稿件区上下边缘渐隐遮罩、字号/速度平滑插值、防息屏与定速自动滚动；
- * - 录音主按钮支持麦克风↔停止方块形变与呼吸光晕，波形条停录平滑收束；
- * - 底部 64dp 上一镜/下一镜大触控区带按压弹簧反馈且不缩小热区。
+ * 暗色高对比提词与录音页 — 纯 Miuix（HyperOS）实现，与全站组件语言完全统一：
+ * - SmallTopAppBar 同色无割裂感，配极简返回/编辑图标按钮；
+ * - 圆角顶部暗色底部控制台（单次 navigationBarsPadding 适配底部小白条）；
+ * - 统一圆角与高度的 Miuix Button 工具行、Miuix 粗条 Slider 参数抽屉、
+ *   等高 48dp 回听/重录/录音主行，以及 58dp 切镜大触控区。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TeleprompterScreen(
     segment: ScriptSegment,
@@ -151,21 +146,19 @@ fun TeleprompterScreen(
         label = "teleprompter_speed_readout"
     )
 
-    // 重录重置时滚回段首
     LaunchedEffect(scrollResetToken) {
         if (scrollResetToken > 0) {
             activeScrollState.scrollTo(0)
         }
     }
 
-    // 停录后自动停止滚动
     LaunchedEffect(isRecording) {
         if (!isRecording) {
             isAutoScrolling = false
         }
     }
 
-    // 兼容手动拖拽的平滑定速自动滚动（帧驱动，不触发整页重组）
+    // 兼容手动拖拽的平滑定速自动滚动
     LaunchedEffect(isAutoScrolling, activeScrollState) {
         if (!isAutoScrolling) return@LaunchedEffect
         var lastNanos = 0L
@@ -218,7 +211,7 @@ fun TeleprompterScreen(
         }
     }
 
-    // 缓存近期镜头的文本、序号与滚动位置，切镜退场时不闪跳，编辑本镜时实时刷新
+    // 缓存近期镜头以保持切镜动画连贯
     val shotCache = remember { mutableMapOf<String, RetainedShot>() }
     shotCache[segment.id] = RetainedShot(
         segment = segment,
@@ -232,77 +225,37 @@ fun TeleprompterScreen(
         }
     }
 
-    MaterialTheme(colorScheme = TeleprompterDarkColorScheme) {
-        M3Scaffold(
-            containerColor = PromptBg,
+    TeleprompterDarkTheme {
+        val colors = MiuixTheme.colorScheme
+        val pageBg = colors.surface
+
+        MiuixScaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = pageBg,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
-                M3TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = PromptSurface,
-                        titleContentColor = PromptTextPrimary
-                    ),
+                SmallTopAppBar(
+                    title = "${segment.name}.m4a",
+                    subtitle = "${segmentIndex + 1} / $totalSegments",
+                    color = pageBg,
+                    defaultWindowInsetsPadding = true,
                     navigationIcon = {
-                        M3TextButton(onClick = onBack) {
-                            M3Text("← 返回", fontSize = 14.sp, color = AccentBlue)
-                        }
-                    },
-                    title = {
-                        AnimatedContent(
-                            targetState = segment.id,
-                            contentKey = { it },
-                            transitionSpec = {
-                                val targetIdx = shotCache[targetState]?.index ?: segmentIndex
-                                val initialIdx = shotCache[initialState]?.index ?: segmentIndex
-                                shotSlideTransitionSpec(forward = targetIdx >= initialIdx)
-                            },
-                            label = "teleprompter_header_shot"
-                        ) { shotId ->
-                            val displayed = shotCache[shotId]
-                            val displayName = if (shotId == segment.id) {
-                                segment.name
-                            } else {
-                                displayed?.segment?.name ?: segment.name
-                            }
-                            val displayIndex = if (shotId == segment.id) {
-                                segmentIndex
-                            } else {
-                                displayed?.index ?: segmentIndex
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable(enabled = !isRecording && !isSaving) {
-                                        onRequestEditSegment()
-                                    }
-                                    .padding(horizontal = 6.dp, vertical = 4.dp)
-                            ) {
-                                M3Text(
-                                    text = "$displayName.m4a",
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                M3Text(
-                                    text = "${displayIndex + 1}/$totalSegments",
-                                    style = TextStyle(
-                                        fontSize = 12.sp,
-                                        fontFeatureSettings = "tnum"
-                                    ),
-                                    color = PromptTextSecondary
-                                )
-                            }
+                        MiuixIconButton(onClick = onBack) {
+                            BackIcon(color = colors.onSurface)
                         }
                     },
                     actions = {
-                        M3TextButton(
+                        MiuixIconButton(
                             onClick = onRequestEditSegment,
-                            enabled = !isRecording && !isSaving,
-                            contentPadding = PaddingValues(horizontal = 10.dp)
+                            enabled = !isRecording && !isSaving
                         ) {
-                            M3Text("编辑本镜", fontSize = 13.sp)
+                            EditIcon(
+                                color = if (!isRecording && !isSaving) {
+                                    colors.onSurface
+                                } else {
+                                    colors.onSurface.copy(alpha = 0.35f)
+                                }
+                            )
                         }
                     }
                 )
@@ -311,9 +264,9 @@ fun TeleprompterScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
+                    .padding(top = innerPadding.calculateTopPadding())
             ) {
-                // 回听进度条（平滑展开/收起）
+                // 回听进度条（Miuix 圆角暗色条）
                 AnimatedVisibility(
                     visible = !isRecording && isPlayingThisSegment,
                     enter = expandVertically(PromptMotion.SpringIntSize) + fadeIn(tween(PromptMotion.MICRO_MS)),
@@ -330,45 +283,50 @@ fun TeleprompterScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(Color(0xFF12263A))
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(colors.surfaceContainer)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            M3Text(
-                                text = "回听 ${segment.name}.m4a",
-                                color = Color(0xFFBAE6FD),
+                            MiuixText(
+                                text = "回听中",
+                                color = colors.primary,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium
                             )
-                            M3Text(
+                            MiuixText(
                                 text = "${ScriptParser.formatDuration(playbackPositionMs)} / ${ScriptParser.formatDuration(playbackDurationMs)}",
-                                color = Color(0xFFBAE6FD),
+                                color = colors.onSurfaceVariantSummary,
                                 style = TextStyle(
                                     fontSize = 12.sp,
                                     fontFeatureSettings = "tnum"
                                 )
                             )
                         }
-                        LinearProgressIndicator(
-                            progress = { animatedProgress },
-                            modifier = Modifier.fillMaxWidth(),
-                            color = Color(0xFF4DA6FF),
-                            trackColor = Color(0xFF1E3A5F)
+                        MiuixLinearProgressIndicator(
+                            progress = animatedProgress,
+                            height = 4.dp,
+                            colors = ProgressIndicatorDefaults.progressIndicatorColors(
+                                foregroundColor = colors.primary,
+                                backgroundColor = colors.secondaryVariant
+                            ),
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
 
-                // 提词稿件阅读视窗（方向感知切镜动画 + 上下边缘渐隐遮罩）
+                // 提词稿件阅读视窗（方向感知切镜 + 上下边缘渐隐遮罩）
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .background(PromptBg)
+                        .background(pageBg)
                 ) {
                     AnimatedContent(
                         targetState = segment.id,
@@ -397,11 +355,11 @@ fun TeleprompterScreen(
                                 .fillMaxSize()
                                 .verticalScroll(displayScroll)
                                 .padding(horizontal = 24.dp)
-                                .padding(top = 68.dp, bottom = 260.dp)
+                                .padding(top = 64.dp, bottom = 240.dp)
                         ) {
-                            M3Text(
+                            MiuixText(
                                 text = displayText,
-                                color = PromptTextPrimary,
+                                color = colors.onSurface,
                                 fontSize = animatedFontSizeSp.sp,
                                 lineHeight = (animatedFontSizeSp * 1.48f).sp,
                                 fontWeight = FontWeight.Normal
@@ -409,51 +367,51 @@ fun TeleprompterScreen(
                         }
                     }
 
-                    // 顶部边缘渐隐遮罩
+                    // 顶部渐隐遮罩
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(54.dp)
+                            .height(52.dp)
                             .align(Alignment.TopCenter)
                             .background(
                                 Brush.verticalGradient(
                                     colors = listOf(
-                                        PromptBg,
-                                        PromptBg.copy(alpha = 0.78f),
+                                        pageBg,
+                                        pageBg.copy(alpha = 0.78f),
                                         Color.Transparent
                                     )
                                 )
                             )
                     )
 
-                    // 底部边缘渐隐遮罩
+                    // 底部渐隐遮罩
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(74.dp)
+                            .height(72.dp)
                             .align(Alignment.BottomCenter)
                             .background(
                                 Brush.verticalGradient(
                                     colors = listOf(
                                         Color.Transparent,
-                                        PromptBg.copy(alpha = 0.84f),
-                                        PromptBg
+                                        pageBg.copy(alpha = 0.84f),
+                                        pageBg
                                     )
                                 )
                             )
                     )
 
-                    // 轻柔视线基准参考线
-                    M3HorizontalDivider(
-                        color = Color(0xFF4DA6FF).copy(alpha = 0.24f),
+                    // 轻柔视线基准线
+                    MiuixHorizontalDivider(
+                        color = colors.primary.copy(alpha = 0.24f),
                         thickness = 1.dp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 84.dp)
+                            .padding(top = 80.dp)
                     )
                 }
 
-                // 实时录音波形条（停录时波形平滑收束并淡出）
+                // 实时录音波形条
                 AnimatedVisibility(
                     visible = isRecording,
                     enter = expandVertically(PromptMotion.SpringIntSize) + fadeIn(tween(PromptMotion.MICRO_MS)),
@@ -471,143 +429,200 @@ fun TeleprompterScreen(
                     )
                 }
 
-                // 底部录制控制区
-                M3Surface(
-                    color = PromptSurface,
-                    tonalElevation = 4.dp,
+                // 底部统一 Miuix 控制台：圆角顶边 + 单次 navigationBarsPadding
+                MiuixSurface(
+                    color = colors.surfaceContainer,
+                    contentColor = colors.onSurfaceContainer,
+                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
                     ) {
-                        // 自动滚动与参数展开行
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            val autoScrollInteraction = remember { MutableInteractionSource() }
-                            M3FilledTonalButton(
-                                onClick = { isAutoScrolling = !isAutoScrolling },
-                                interactionSource = autoScrollInteraction,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier.pressScaleAndHighlight(
-                                    interactionSource = autoScrollInteraction,
-                                    pressedScale = PromptMotion.PRESS_SCALE_BUTTON,
-                                    highlightColor = Color.White,
-                                    highlightShape = RoundedCornerShape(999.dp)
-                                )
-                            ) {
-                                M3Text(
-                                    text = if (isAutoScrolling) "暂停滚动" else "自动滚动",
-                                    fontSize = 13.sp
-                                )
-                            }
-
-                            val backTopInteraction = remember { MutableInteractionSource() }
-                            M3OutlinedButton(
-                                onClick = {
-                                    scope.launch { activeScrollState.animateScrollTo(0) }
-                                },
-                                interactionSource = backTopInteraction,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier.pressScaleAndHighlight(
-                                    interactionSource = backTopInteraction,
-                                    pressedScale = PromptMotion.PRESS_SCALE_BUTTON,
-                                    highlightColor = Color.White,
-                                    highlightShape = RoundedCornerShape(999.dp)
-                                )
-                            ) {
-                                M3Text("回顶", fontSize = 13.sp)
-                            }
-
-                            Spacer(modifier = Modifier.weight(1f))
-
-                            M3TextButton(
-                                onClick = { showSliders = !showSliders },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                M3Text(
-                                    text = if (showSliders) "收起参数" else "速度/字号",
-                                    fontSize = 13.sp
-                                )
-                            }
-                        }
-
-                        // 速度与字号抽屉（平滑展开/收起 + 数值平滑过渡）
+                        // 上方工具栏与参数抽屉：录音开始后平滑收起，减少界面干扰
                         AnimatedVisibility(
-                            visible = showSliders,
+                            visible = !isRecording,
                             enter = expandVertically(PromptMotion.SpringIntSize) + fadeIn(tween(PromptMotion.MICRO_MS)),
-                            exit = shrinkVertically(tween(PromptMotion.MICRO_MS)) + fadeOut(tween(140))
+                            exit = shrinkVertically(PromptMotion.SpringIntSize) + fadeOut(tween(PromptMotion.MICRO_MS))
                         ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                // 第一行：提词工具栏（统一 38dp 高、14dp 圆角）
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    M3Text(
-                                        text = "速度 ${animatedSpeedReadout.roundToInt()}",
-                                        style = TextStyle(
-                                            fontSize = 12.sp,
-                                            fontFeatureSettings = "tnum"
-                                        ),
-                                        color = PromptTextSecondary,
-                                        modifier = Modifier.width(62.dp)
-                                    )
-                                    val speedSlider = remember {
-                                        SliderState(settings.scrollSpeedDpPerSec, trackRange = 15f..150f)
+                                    val scrollBg = if (isAutoScrolling) {
+                                        colors.primary.copy(alpha = 0.20f)
+                                    } else {
+                                        colors.secondaryVariant
                                     }
-                                    speedSlider.value = settings.scrollSpeedDpPerSec
-                                    M3Slider(
-                                        state = speedSlider,
-                                        onValueChange = {
-                                            onSettingsChange(settings.copy(scrollSpeedDpPerSec = it))
-                                        },
+                                    val scrollFg = if (isAutoScrolling) colors.primary else colors.onSecondaryVariant
+                                    MiuixButton(
+                                        onClick = { isAutoScrolling = !isAutoScrolling },
+                                        cornerRadius = 14.dp,
+                                        minWidth = 0.dp,
+                                        minHeight = 38.dp,
+                                        insideMargin = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                        colors = MiuixButtonDefaults.buttonColors(
+                                            color = scrollBg,
+                                            contentColor = scrollFg
+                                        ),
                                         modifier = Modifier
-                                            .weight(1f)
-                                            .height(30.dp)
-                                    )
+                                            .height(38.dp)
+                                            .pressBounce()
+                                    ) {
+                                        AutoScrollIcon(isScrolling = isAutoScrolling, color = scrollFg)
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        MiuixText(
+                                            text = if (isAutoScrolling) "暂停滚动" else "自动滚动",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = scrollFg,
+                                            maxLines = 1
+                                        )
+                                    }
+
+                                    MiuixButton(
+                                        onClick = {
+                                            scope.launch { activeScrollState.animateScrollTo(0) }
+                                        },
+                                        cornerRadius = 14.dp,
+                                        minWidth = 0.dp,
+                                        minHeight = 38.dp,
+                                        insideMargin = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                        colors = MiuixButtonDefaults.buttonColors(
+                                            color = colors.secondaryVariant,
+                                            contentColor = colors.onSecondaryVariant
+                                        ),
+                                        modifier = Modifier
+                                            .height(38.dp)
+                                            .pressBounce()
+                                    ) {
+                                        ToTopIcon(color = colors.onSecondaryVariant)
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        MiuixText(
+                                            text = "回顶",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = colors.onSecondaryVariant,
+                                            maxLines = 1
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.weight(1f))
+
+                                    val tuneBg = if (showSliders) {
+                                        colors.primary.copy(alpha = 0.20f)
+                                    } else {
+                                        colors.secondaryVariant
+                                    }
+                                    val tuneFg = if (showSliders) colors.primary else colors.onSecondaryVariant
+                                    MiuixButton(
+                                        onClick = { showSliders = !showSliders },
+                                        cornerRadius = 14.dp,
+                                        minWidth = 0.dp,
+                                        minHeight = 38.dp,
+                                        insideMargin = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                        colors = MiuixButtonDefaults.buttonColors(
+                                            color = tuneBg,
+                                            contentColor = tuneFg
+                                        ),
+                                        modifier = Modifier
+                                            .height(38.dp)
+                                            .pressBounce()
+                                    ) {
+                                        TuneIcon(color = tuneFg)
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        MiuixText(
+                                            text = "参数",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = tuneFg,
+                                            maxLines = 1
+                                        )
+                                    }
                                 }
 
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                // 参数调节抽屉：Miuix 原生粗条 Slider
+                                AnimatedVisibility(
+                                    visible = showSliders,
+                                    enter = expandVertically(PromptMotion.SpringIntSize) + fadeIn(tween(PromptMotion.MICRO_MS)),
+                                    exit = shrinkVertically(tween(PromptMotion.MICRO_MS)) + fadeOut(tween(140))
                                 ) {
-                                    M3Text(
-                                        text = "字号 ${animatedFontSizeSp.roundToInt()}",
-                                        style = TextStyle(
-                                            fontSize = 12.sp,
-                                            fontFeatureSettings = "tnum"
-                                        ),
-                                        color = PromptTextSecondary,
-                                        modifier = Modifier.width(62.dp)
-                                    )
-                                    val fontSlider = remember {
-                                        SliderState(settings.fontSizeSp, trackRange = 24f..64f)
-                                    }
-                                    fontSlider.value = settings.fontSizeSp
-                                    M3Slider(
-                                        state = fontSlider,
-                                        onValueChange = {
-                                            onSettingsChange(settings.copy(fontSizeSp = it))
-                                        },
+                                    Column(
                                         modifier = Modifier
-                                            .weight(1f)
-                                            .height(30.dp)
-                                    )
+                                            .fillMaxWidth()
+                                            .padding(top = 10.dp)
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(colors.surface.copy(alpha = 0.55f))
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            MiuixText(
+                                                text = "速度 ${animatedSpeedReadout.roundToInt()}",
+                                                style = TextStyle(
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    fontFeatureSettings = "tnum"
+                                                ),
+                                                color = colors.onSurfaceVariantSummary,
+                                                modifier = Modifier.width(56.dp)
+                                            )
+                                            MiuixSlider(
+                                                value = settings.scrollSpeedDpPerSec,
+                                                onValueChange = {
+                                                    onSettingsChange(settings.copy(scrollSpeedDpPerSec = it))
+                                                },
+                                                valueRange = 15f..150f,
+                                                height = 28.dp,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            MiuixText(
+                                                text = "字号 ${animatedFontSizeSp.roundToInt()}",
+                                                style = TextStyle(
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    fontFeatureSettings = "tnum"
+                                                ),
+                                                color = colors.onSurfaceVariantSummary,
+                                                modifier = Modifier.width(56.dp)
+                                            )
+                                            MiuixSlider(
+                                                value = settings.fontSizeSp,
+                                                onValueChange = {
+                                                    onSettingsChange(settings.copy(fontSizeSp = it))
+                                                },
+                                                valueRange = 24f..64f,
+                                                height = 28.dp,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                    }
                                 }
+
+                                Spacer(modifier = Modifier.height(10.dp))
                             }
                         }
 
-                        M3HorizontalDivider(color = PromptSurfaceElevated)
-
-                        // 核心录音/重录/回听控制行：右侧主录音按钮常驻以实现平滑形变
+                        // 第二行：核心录音 / 重录 / 回听行（统一 48dp 高度、16dp 圆角）
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -628,75 +643,118 @@ fun TeleprompterScreen(
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        M3TextButton(
+                                        MiuixButton(
                                             onClick = {
                                                 isAutoScrolling = false
                                                 onCancelRecord()
                                             },
                                             enabled = !isSaving,
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                                        ) {
-                                            M3Text("放弃", color = PromptTextSecondary, fontSize = 13.sp)
-                                        }
-
-                                        val retakeInteraction = remember { MutableInteractionSource() }
-                                        M3OutlinedButton(
-                                            onClick = onReRecord,
-                                            enabled = !isSaving,
-                                            interactionSource = retakeInteraction,
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                            cornerRadius = 16.dp,
+                                            minWidth = 0.dp,
+                                            minHeight = 48.dp,
+                                            insideMargin = PaddingValues(horizontal = 12.dp),
+                                            colors = MiuixButtonDefaults.buttonColors(
+                                                color = colors.secondaryVariant,
+                                                contentColor = colors.onSurfaceVariantSummary
+                                            ),
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .pressScaleAndHighlight(
-                                                    interactionSource = retakeInteraction,
-                                                    enabled = !isSaving,
-                                                    pressedScale = PromptMotion.PRESS_SCALE_BUTTON,
-                                                    highlightColor = WarnAmber,
-                                                    highlightShape = RoundedCornerShape(999.dp)
-                                                )
+                                                .height(48.dp)
+                                                .pressBounce(enabled = !isSaving)
                                         ) {
-                                            M3Text(
-                                                text = "录错重录",
-                                                color = WarnAmber,
-                                                fontSize = 13.sp,
+                                            MiuixText(
+                                                text = "放弃",
+                                                fontSize = 14.sp,
                                                 fontWeight = FontWeight.Medium,
+                                                color = colors.onSurfaceVariantSummary,
+                                                maxLines = 1
+                                            )
+                                        }
+
+                                        MiuixButton(
+                                            onClick = onReRecord,
+                                            enabled = !isSaving,
+                                            cornerRadius = 16.dp,
+                                            minWidth = 0.dp,
+                                            minHeight = 48.dp,
+                                            insideMargin = PaddingValues(horizontal = 12.dp),
+                                            colors = MiuixButtonDefaults.buttonColors(
+                                                color = WarnAmber.copy(alpha = 0.16f),
+                                                contentColor = WarnAmber
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .pressBounce(enabled = !isSaving)
+                                        ) {
+                                            MiuixText(
+                                                text = "重录",
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = WarnAmber,
                                                 maxLines = 1
                                             )
                                         }
                                     }
                                 } else {
-                                    val playInteraction = remember { MutableInteractionSource() }
                                     val canPlay = recording != null && !isSaving
-                                    M3FilledTonalButton(
+                                    val playBg = if (isPlayingThisSegment) {
+                                        colors.primary
+                                    } else {
+                                        colors.secondaryVariant
+                                    }
+                                    val playFg = if (isPlayingThisSegment) {
+                                        colors.onPrimary
+                                    } else {
+                                        colors.onSecondaryVariant
+                                    }
+                                    MiuixButton(
                                         onClick = onTogglePlay,
                                         enabled = canPlay,
-                                        interactionSource = playInteraction,
+                                        cornerRadius = 16.dp,
+                                        minWidth = 0.dp,
+                                        minHeight = 48.dp,
+                                        insideMargin = PaddingValues(horizontal = 14.dp),
+                                        colors = MiuixButtonDefaults.buttonColors(
+                                            color = playBg,
+                                            contentColor = playFg
+                                        ),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(44.dp)
-                                            .pressScaleAndHighlight(
-                                                interactionSource = playInteraction,
-                                                enabled = canPlay,
-                                                pressedScale = PromptMotion.PRESS_SCALE_BUTTON,
-                                                highlightColor = Color.White,
-                                                highlightShape = RoundedCornerShape(999.dp)
-                                            )
+                                            .height(48.dp)
+                                            .pressBounce(enabled = canPlay)
                                     ) {
-                                        if (isPlayingThisSegment) {
-                                            StopGlyph(color = PromptTextPrimary, sizeDp = 10f)
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            M3Text("停止回听", maxLines = 1)
+                                        val effectiveFg = if (canPlay) {
+                                            playFg
                                         } else {
-                                            PlayGlyph(color = PromptTextPrimary, sizeDp = 11f)
+                                            colors.disabledOnSecondaryVariant
+                                        }
+                                        if (isPlayingThisSegment) {
+                                            StopGlyph(color = effectiveFg, sizeDp = 10f)
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            MiuixText(
+                                                text = "停止",
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = effectiveFg,
+                                                maxLines = 1
+                                            )
+                                        } else {
+                                            PlayGlyph(color = effectiveFg, sizeDp = 11f)
                                             Spacer(modifier = Modifier.width(6.dp))
                                             val durText = recording?.let {
                                                 " ${ScriptParser.formatDuration(it.durationMs)}"
                                             } ?: ""
-                                            M3Text(
+                                            MiuixText(
                                                 text = "回听$durText",
-                                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                                style = TextStyle(
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    fontFeatureSettings = "tnum"
+                                                ),
+                                                color = effectiveFg,
                                                 maxLines = 1
                                             )
                                         }
@@ -719,43 +777,52 @@ fun TeleprompterScreen(
                                         onStartRecord()
                                     }
                                 },
-                                modifier = Modifier.weight(1.22f)
+                                modifier = Modifier.weight(1f)
                             )
                         }
 
-                        // 底部大触控区（64dp 高度）：上一镜 / 下一镜，带按压缩放与轻高亮且保持完整触控热区
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        // 第三行：底部大触控切镜区（58dp 高、16dp 圆角），录音中平滑收起
+                        AnimatedVisibility(
+                            visible = !isRecording,
+                            enter = expandVertically(PromptMotion.SpringIntSize) + fadeIn(tween(PromptMotion.MICRO_MS)),
+                            exit = shrinkVertically(PromptMotion.SpringIntSize) + fadeOut(tween(PromptMotion.MICRO_MS))
                         ) {
-                            val canGoPrev = !isSaving && segmentIndex > 0
-                            val canGoNext = !isSaving && segmentIndex < totalSegments - 1
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    val canGoPrev = !isSaving && segmentIndex > 0
+                                    val canGoNext = !isSaving && segmentIndex < totalSegments - 1
 
-                            ShotNavButton(
-                                primaryLabel = if (isRecording) "← 保存并上一镜" else "← 上一镜",
-                                secondaryLabel = prevSegmentName,
-                                enabled = canGoPrev,
-                                onClick = {
-                                    isAutoScrolling = false
-                                    onSelectRelativeSegment(-1)
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(64.dp)
-                            )
+                                    ShotNavButton(
+                                        primaryLabel = "上一镜",
+                                        secondaryLabel = prevSegmentName,
+                                        enabled = canGoPrev,
+                                        onClick = {
+                                            isAutoScrolling = false
+                                            onSelectRelativeSegment(-1)
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(58.dp)
+                                    )
 
-                            ShotNavButton(
-                                primaryLabel = if (isRecording) "保存并下一镜 →" else "下一镜 →",
-                                secondaryLabel = nextSegmentName,
-                                enabled = canGoNext,
-                                onClick = {
-                                    isAutoScrolling = false
-                                    onSelectRelativeSegment(1)
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(64.dp)
-                            )
+                                    ShotNavButton(
+                                        primaryLabel = "下一镜",
+                                        secondaryLabel = nextSegmentName,
+                                        enabled = canGoNext,
+                                        onClick = {
+                                            isAutoScrolling = false
+                                            onSelectRelativeSegment(1)
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(58.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -765,7 +832,7 @@ fun TeleprompterScreen(
 }
 
 /**
- * 提词页底部大触控切镜按钮：外层固定 64dp 热区，内层绘制按压 0.968 弹簧缩放与轻高亮。
+ * 提词页底部切镜大按钮：统一 Miuix Button 外观与按压反馈。
  */
 @Composable
 private fun ShotNavButton(
@@ -775,49 +842,41 @@ private fun ShotNavButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    Box(modifier = modifier) {
-        M3FilledTonalButton(
-            onClick = onClick,
-            enabled = enabled,
-            interactionSource = interactionSource,
-            shape = RoundedCornerShape(16.dp),
-            colors = M3ButtonDefaults.filledTonalButtonColors(
-                containerColor = PromptSurfaceElevated,
-                contentColor = PromptTextPrimary,
-                disabledContainerColor = PromptSurfaceElevated.copy(alpha = 0.4f),
-                disabledContentColor = PromptTextSecondary.copy(alpha = 0.45f)
-            ),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-            modifier = Modifier
-                .fillMaxSize()
-                .pressScaleAndHighlight(
-                    interactionSource = interactionSource,
-                    enabled = enabled,
-                    pressedScale = PromptMotion.PRESS_SCALE_BUTTON,
-                    highlightColor = Color.White,
-                    highlightShape = RoundedCornerShape(16.dp)
-                )
+    val colors = MiuixTheme.colorScheme
+    val fgColor = if (enabled) colors.onSecondaryVariant else colors.disabledOnSecondaryVariant
+    MiuixButton(
+        onClick = onClick,
+        enabled = enabled,
+        cornerRadius = 16.dp,
+        minWidth = 0.dp,
+        minHeight = 58.dp,
+        insideMargin = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        colors = MiuixButtonDefaults.buttonColors(
+            color = colors.secondaryVariant,
+            contentColor = colors.onSecondaryVariant
+        ),
+        modifier = modifier.pressBounce(enabled = enabled)
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                M3Text(
-                    text = primaryLabel,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1
+            MiuixText(
+                text = primaryLabel,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = fgColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (secondaryLabel != null) {
+                MiuixText(
+                    text = "$secondaryLabel.m4a",
+                    fontSize = 11.sp,
+                    color = fgColor.copy(alpha = 0.65f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                if (secondaryLabel != null) {
-                    M3Text(
-                        text = secondaryLabel,
-                        fontSize = 12.sp,
-                        color = if (enabled) PromptTextSecondary else PromptTextSecondary.copy(alpha = 0.45f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
             }
         }
     }

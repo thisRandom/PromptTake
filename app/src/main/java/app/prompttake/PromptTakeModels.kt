@@ -5,7 +5,9 @@ import android.net.Uri
 import androidx.core.content.edit
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -17,6 +19,16 @@ data class ScriptSegment(
     val firstSentence: String
         get() = ScriptParser.extractFirstSentence(text)
 }
+
+data class PromptProject(
+    val id: String,
+    val name: String,
+    val folderName: String,
+    val rawScript: String,
+    val segments: List<ScriptSegment>,
+    val createdAtMs: Long,
+    val updatedAtMs: Long
+)
 
 data class RecordingInfo(
     val name: String,
@@ -51,6 +63,7 @@ object ScriptParser {
     private val multiUnderscoreRegex = Regex("_+")
     private val sentenceTerminators = charArrayOf('。', '！', '？', '.', '!', '?', '；', ';')
     private val compactDateFormatter: DateTimeFormatter = DateTimeFormatter.BASIC_ISO_DATE
+    private val displayDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.US)
 
     fun defaultSegmentName(index: Int): String =
         String.format(Locale.US, "S%02d", index + 1)
@@ -69,7 +82,38 @@ object ScriptParser {
 
     fun todayCompactDate(): String = LocalDate.now().format(compactDateFormatter)
 
+    fun formatDate(epochMs: Long): String {
+        return try {
+            Instant.ofEpochMilli(epochMs)
+                .atZone(ZoneId.systemDefault())
+                .toLocalDate()
+                .format(displayDateFormatter)
+        } catch (_: Exception) {
+            LocalDate.now().format(displayDateFormatter)
+        }
+    }
+
     fun defaultProjectName(): String = "未命名项目"
+
+    fun makeUniqueProjectFolderName(
+        projectName: String,
+        existingFolderNames: Set<String>
+    ): String {
+        val safeName = sanitizeSegmentName(projectName).ifEmpty { defaultProjectName() }
+        val base = "${safeName}_${todayCompactDate()}"
+        val lowerExisting = existingFolderNames.map { it.lowercase(Locale.US) }.toSet()
+        if (base.lowercase(Locale.US) !in lowerExisting) {
+            return base
+        }
+        var suffix = 2
+        while (true) {
+            val candidate = "${base}_$suffix"
+            if (candidate.lowercase(Locale.US) !in lowerExisting) {
+                return candidate
+            }
+            suffix++
+        }
+    }
 
     fun defaultZipBaseName(projectName: String): String {
         val base = sanitizeZipName(projectName).ifEmpty { "PromptTake" }
@@ -170,45 +214,43 @@ object ScriptParser {
 class AppStore(context: Context) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    fun loadHasActiveProject(): Boolean {
-        return if (prefs.contains(KEY_HAS_ACTIVE_PROJECT)) {
-            prefs.getBoolean(KEY_HAS_ACTIVE_PROJECT, false)
-        } else {
-            loadSegments().isNotEmpty()
+    fun loadProjects(): List<PromptProject> {
+        if (!prefs.contains(KEY_PROJECTS_JSON)) {
+            val migrated = migrateLegacyProject()
+            val list = if (migrated != null) listOf(migrated) else emptyList()
+            saveProjects(list)
+            return list
         }
-    }
-
-    fun saveHasActiveProject(active: Boolean) {
-        prefs.edit { putBoolean(KEY_HAS_ACTIVE_PROJECT, active) }
-    }
-
-    fun loadProjectName(): String {
-        return prefs.getString(KEY_PROJECT_NAME, "") ?: ""
-    }
-
-    fun saveProjectName(name: String) {
-        prefs.edit { putString(KEY_PROJECT_NAME, name) }
-    }
-
-    fun loadRawScript(): String = prefs.getString(KEY_RAW_SCRIPT, "") ?: ""
-
-    fun saveRawScript(raw: String) {
-        prefs.edit { putString(KEY_RAW_SCRIPT, raw) }
-    }
-
-    fun loadSegments(): List<ScriptSegment> {
-        val json = prefs.getString(KEY_SEGMENTS_JSON, null) ?: return emptyList()
+        val json = prefs.getString(KEY_PROJECTS_JSON, null) ?: return emptyList()
         return try {
             val array = JSONArray(json)
-            val result = ArrayList<ScriptSegment>(array.length())
+            val result = ArrayList<PromptProject>(array.length())
             for (i in 0 until array.length()) {
                 val obj = array.getJSONObject(i)
-                val id = obj.optString("id", "seg_$i")
-                val name = obj.optString("name", ScriptParser.defaultSegmentName(i))
-                val text = obj.optString("text", "")
-                if (text.isNotBlank()) {
-                    result.add(ScriptSegment(id = id, name = name, text = text))
+                val id = obj.optString("id", "proj_$i")
+                val name = obj.optString("name", ScriptParser.defaultProjectName())
+                val folderName = obj.optString("folderName", "")
+                val rawScript = obj.optString("rawScript", "")
+                val now = System.currentTimeMillis()
+                val createdAt = obj.optLong("createdAtMs", now)
+                val updatedAt = obj.optLong("updatedAtMs", createdAt)
+                val segArray = obj.optJSONArray("segments")
+                val segments = if (segArray != null) {
+                    parseSegments(segArray)
+                } else {
+                    emptyList()
                 }
+                result.add(
+                    PromptProject(
+                        id = id,
+                        name = name,
+                        folderName = folderName,
+                        rawScript = rawScript,
+                        segments = segments,
+                        createdAtMs = createdAt,
+                        updatedAtMs = updatedAt
+                    )
+                )
             }
             result
         } catch (_: Exception) {
@@ -216,25 +258,75 @@ class AppStore(context: Context) {
         }
     }
 
-    fun saveSegments(segments: List<ScriptSegment>) {
+    fun saveProjects(projects: List<PromptProject>) {
         val array = JSONArray()
-        for (segment in segments) {
+        for (project in projects) {
             val obj = JSONObject()
-            obj.put("id", segment.id)
-            obj.put("name", segment.name)
-            obj.put("text", segment.text)
+            obj.put("id", project.id)
+            obj.put("name", project.name)
+            obj.put("folderName", project.folderName)
+            obj.put("rawScript", project.rawScript)
+            obj.put("createdAtMs", project.createdAtMs)
+            obj.put("updatedAtMs", project.updatedAtMs)
+            val segArray = JSONArray()
+            for (segment in project.segments) {
+                val segObj = JSONObject()
+                segObj.put("id", segment.id)
+                segObj.put("name", segment.name)
+                segObj.put("text", segment.text)
+                segArray.put(segObj)
+            }
+            obj.put("segments", segArray)
             array.put(obj)
         }
-        prefs.edit { putString(KEY_SEGMENTS_JSON, array.toString()) }
+        prefs.edit { putString(KEY_PROJECTS_JSON, array.toString()) }
     }
 
-    fun clearProject() {
-        prefs.edit {
-            putBoolean(KEY_HAS_ACTIVE_PROJECT, false)
-            remove(KEY_PROJECT_NAME)
-            remove(KEY_RAW_SCRIPT)
-            remove(KEY_SEGMENTS_JSON)
+    private fun migrateLegacyProject(): PromptProject? {
+        val legacySegments = loadLegacySegments()
+        val hasLegacyActive = if (prefs.contains(KEY_HAS_ACTIVE_PROJECT)) {
+            prefs.getBoolean(KEY_HAS_ACTIVE_PROJECT, false)
+        } else {
+            legacySegments.isNotEmpty()
         }
+        if (!hasLegacyActive || legacySegments.isEmpty()) return null
+        val name = prefs.getString(KEY_PROJECT_NAME, "")?.ifBlank { null }
+            ?: ScriptParser.defaultProjectName()
+        val raw = prefs.getString(KEY_RAW_SCRIPT, "") ?: ""
+        val now = System.currentTimeMillis()
+        // 老项目保留空 folderName 以兼容旧根目录 Music/Teleprompter/
+        return PromptProject(
+            id = "proj_legacy_$now",
+            name = name,
+            folderName = "",
+            rawScript = raw,
+            segments = legacySegments,
+            createdAtMs = now,
+            updatedAtMs = now
+        )
+    }
+
+    private fun loadLegacySegments(): List<ScriptSegment> {
+        val json = prefs.getString(KEY_SEGMENTS_JSON, null) ?: return emptyList()
+        return try {
+            parseSegments(JSONArray(json))
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun parseSegments(array: JSONArray): List<ScriptSegment> {
+        val result = ArrayList<ScriptSegment>(array.length())
+        for (i in 0 until array.length()) {
+            val obj = array.getJSONObject(i)
+            val id = obj.optString("id", "seg_$i")
+            val name = obj.optString("name", ScriptParser.defaultSegmentName(i))
+            val text = obj.optString("text", "")
+            if (text.isNotBlank()) {
+                result.add(ScriptSegment(id = id, name = name, text = text))
+            }
+        }
+        return result
     }
 
     fun loadSettings(): TeleprompterSettings {
@@ -255,6 +347,7 @@ class AppStore(context: Context) {
 
     companion object {
         private const val PREFS_NAME = "prompttake_prefs"
+        private const val KEY_PROJECTS_JSON = "projects_json"
         private const val KEY_HAS_ACTIVE_PROJECT = "has_active_project"
         private const val KEY_PROJECT_NAME = "project_name"
         private const val KEY_RAW_SCRIPT = "raw_script"

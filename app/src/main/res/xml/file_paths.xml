@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <external-path
-        name="music_teleprompter"
-        path="Music/Teleprompter/" />
+        name="download_prompttake"
+        path="Download/PromptTake/" />
+    <files-path
+        name="private_recordings"
+        path="recordings/" />
     <cache-path
         name="cache_exports"
         path="." />

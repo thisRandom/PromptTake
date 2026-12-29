@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Text as M3Text
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -25,18 +25,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.prompttake.ScriptParser
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -66,41 +70,36 @@ fun RecordingWaveformStrip(
         retainedElapsedMs = elapsedMs
     }
 
+    val colors = MiuixTheme.colorScheme
+    val cardBg = RecordRed.copy(alpha = 0.10f).compositeOver(colors.surfaceContainer)
+
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(Color(0xFF281113))
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(cardBg)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                BreathingRecordDot(active = isRecording)
-                M3Text(
-                    text = if (isRecording) {
-                        "录音中 ${ScriptParser.formatDuration(retainedElapsedMs)}"
-                    } else {
-                        "收束保存 ${ScriptParser.formatDuration(retainedElapsedMs)}"
-                    },
-                    color = Color(0xFFFCA5A5),
-                    style = TextStyle(
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFeatureSettings = "tnum"
-                    )
+            BreathingRecordDot(active = isRecording)
+            MiuixText(
+                text = if (isRecording) {
+                    "录音中 ${ScriptParser.formatDuration(retainedElapsedMs)}"
+                } else {
+                    "保存中 ${ScriptParser.formatDuration(retainedElapsedMs)}"
+                },
+                color = Color(0xFFFCA5A5),
+                style = TextStyle(
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum"
                 )
-            }
-            M3Text(
-                text = "AAC 44.1kHz 单声道",
-                color = Color(0xFFFECACA).copy(alpha = 0.85f),
-                fontSize = 12.sp
             )
         }
 

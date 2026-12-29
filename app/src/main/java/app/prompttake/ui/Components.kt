@@ -37,10 +37,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.Surface as M3Surface
-import androidx.compose.material3.Text as M3Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +51,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -65,13 +62,16 @@ import app.prompttake.BannerMessage
 import app.prompttake.BannerTone
 import app.prompttake.RecordingInfo
 import app.prompttake.ScriptParser
+import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator as MiuixInfiniteProgressIndicator
+import top.yukonga.miuix.kmp.basic.LinearProgressIndicator as MiuixLinearProgressIndicator
+import top.yukonga.miuix.kmp.basic.ProgressIndicatorDefaults
+import top.yukonga.miuix.kmp.basic.Surface as MiuixSurface
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.roundToInt
 
 /**
- * 顶部非遮挡悬浮横幅：弹簧滑入+轻微缩放，消失上滑淡出；
- * 打包加载态附带底部细进度条动画，不遮挡底部录音或操作区。
+ * 顶部非遮挡悬浮横幅：纯 Miuix 容器与进度指示器，弹簧滑入+轻微缩放，消失上滑淡出。
  */
 @Composable
 fun TopBannerOverlay(
@@ -129,7 +129,7 @@ fun TopBannerOverlay(
                 label = "banner_dot"
             )
 
-            M3Surface(
+            MiuixSurface(
                 color = containerColor.copy(alpha = 0.96f),
                 shape = RoundedCornerShape(16.dp),
                 shadowElevation = 6.dp
@@ -141,10 +141,10 @@ fun TopBannerOverlay(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         if (current.tone == BannerTone.LOADING) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(15.dp),
-                                strokeWidth = 2.dp,
-                                color = dotColor
+                            MiuixInfiniteProgressIndicator(
+                                color = dotColor,
+                                size = 16.dp,
+                                strokeWidth = 2.dp
                             )
                         } else {
                             Box(
@@ -164,12 +164,14 @@ fun TopBannerOverlay(
                         )
                     }
                     if (current.tone == BannerTone.LOADING) {
-                        LinearProgressIndicator(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(2.5.dp),
-                            color = dotColor,
-                            trackColor = Color.White.copy(alpha = 0.14f)
+                        MiuixLinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth(),
+                            progress = null,
+                            height = 2.5.dp,
+                            colors = ProgressIndicatorDefaults.progressIndicatorColors(
+                                foregroundColor = dotColor,
+                                backgroundColor = Color.White.copy(alpha = 0.14f)
+                            )
                         )
                     }
                 }
@@ -204,7 +206,7 @@ fun StatusPill(
         targetValue = when {
             isPlaying -> colors.primary.copy(alpha = 0.14f)
             recording != null -> RecordedGreen.copy(alpha = 0.12f)
-            else -> colors.surface
+            else -> colors.secondaryVariant
         },
         animationSpec = PromptMotion.SpringColor,
         label = "status_pill_bg"
@@ -246,7 +248,7 @@ fun StatusPill(
                     .clip(CircleShape)
                     .background(dotColor)
             )
-            M3Text(
+            MiuixText(
                 text = label,
                 style = TextStyle(
                     fontSize = 12.sp,
@@ -333,7 +335,7 @@ fun ProjectProgressRing(
             }
         }
 
-        M3Text(
+        MiuixText(
             text = "$animatedPercent%",
             style = TextStyle(
                 fontSize = 11.sp,
@@ -346,8 +348,8 @@ fun ProjectProgressRing(
 }
 
 /**
- * 录音主按钮：开始（圆角胶囊 + 麦克风图标）↔ 停止（方圆角 + 停止方块）形态过渡，
- * 录音中附带独立重组的低透明度扩散呼吸光晕与按压弹簧反馈。
+ * 录音主按钮：与 Miuix Button 统一圆角（16dp ↔ 录制态 14dp）和高度（48dp），
+ * 附带麦克风↔停止方块形变与独立重组的呼吸光晕。
  */
 @Composable
 fun MorphingRecordButton(
@@ -357,54 +359,56 @@ fun MorphingRecordButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = MiuixTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
     val enabled = !isSaving
 
     val containerColor by animateColorAsState(
         targetValue = when {
-            isSaving -> RecordRed.copy(alpha = 0.65f)
-            isRecording -> RecordRedActive
-            else -> RecordRed
+            isSaving -> colors.primary.copy(alpha = 0.60f)
+            isRecording -> colors.primary.copy(alpha = 0.90f)
+            else -> colors.primary
         },
         animationSpec = PromptMotion.SpringColor,
         label = "record_btn_color"
     )
+    val contentColor = colors.onPrimary
     val cornerRadius by animateDpAsState(
-        targetValue = if (isRecording) 14.dp else 24.dp,
+        targetValue = if (isRecording) 14.dp else 16.dp,
         animationSpec = PromptMotion.SpringDp,
         label = "record_btn_corner"
     )
     val labelText = when {
         isSaving -> "保存中..."
         isRecording -> "停止保存"
-        hasExistingRecording -> "一键重录（覆盖）"
+        hasExistingRecording -> "重录"
         else -> "开始录制"
     }
 
     Box(
-        modifier = modifier.height(50.dp),
+        modifier = modifier.height(48.dp),
         contentAlignment = Alignment.Center
     ) {
         if (isRecording && !isSaving) {
             RecordingHaloLayer(
                 cornerRadiusDp = cornerRadius.value,
+                haloColor = colors.primary,
                 modifier = Modifier.fillMaxSize()
             )
         }
 
-        M3Surface(
+        MiuixSurface(
             color = containerColor,
-            contentColor = Color.White,
+            contentColor = contentColor,
             shape = RoundedCornerShape(cornerRadius),
-            shadowElevation = if (isRecording) 4.dp else 2.dp,
+            shadowElevation = if (isRecording) 3.dp else 0.dp,
             modifier = Modifier
-                .fillMaxWidth()
-                .height(44.dp)
+                .fillMaxSize()
                 .pressScaleAndHighlight(
                     interactionSource = interactionSource,
                     enabled = enabled,
                     pressedScale = PromptMotion.PRESS_SCALE_BUTTON,
-                    highlightColor = Color.White,
+                    highlightColor = contentColor,
                     highlightShape = RoundedCornerShape(cornerRadius)
                 )
                 .clip(RoundedCornerShape(cornerRadius))
@@ -418,13 +422,13 @@ fun MorphingRecordButton(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 14.dp),
+                    .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
             ) {
                 MorphingMicStopGlyph(
                     isRecording = isRecording,
-                    color = Color.White,
+                    color = contentColor,
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -438,11 +442,11 @@ fun MorphingRecordButton(
                     },
                     label = "record_btn_label"
                 ) { text ->
-                    M3Text(
+                    MiuixText(
                         text = text,
-                        fontSize = 14.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
+                        color = contentColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -458,6 +462,7 @@ fun MorphingRecordButton(
 @Composable
 private fun RecordingHaloLayer(
     cornerRadiusDp: Float,
+    haloColor: Color,
     modifier: Modifier = Modifier
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "record_halo_transition")
@@ -479,20 +484,18 @@ private fun RecordingHaloLayer(
         val h = size.height
         if (w <= 0f || h <= 0f) return@Canvas
 
-        val baseHeight = 44.dp.toPx().coerceAtMost(h)
-        val verticalInset = ((h - baseHeight) / 2f).coerceAtLeast(0f)
         val expand = 6.dp.toPx() * progress
         val alpha = ((1f - progress) * 0.34f).coerceIn(0f, 0.34f)
         val strokeWidth = (2.2.dp.toPx() * (1f - 0.35f * progress)).coerceAtLeast(1f)
-        val radiusPx = (cornerRadiusDp.dp.toPx() + expand * 0.6f).coerceAtLeast(0f)
+        val radiusPx = (cornerRadiusDp.dp.toPx() + expand * 0.5f).coerceAtLeast(0f)
 
-        val rectLeft = (-expand * 0.45f).coerceAtLeast(0f)
-        val rectTop = (verticalInset - expand * 0.55f).coerceAtLeast(0f)
+        val rectLeft = (expand * 0.15f)
+        val rectTop = (expand * 0.15f)
         val rectWidth = (w - rectLeft * 2f).coerceAtLeast(0f)
         val rectHeight = (h - rectTop * 2f).coerceAtLeast(0f)
 
         drawRoundRect(
-            color = RecordRed.copy(alpha = alpha),
+            color = haloColor.copy(alpha = alpha),
             topLeft = Offset(rectLeft, rectTop),
             size = Size(rectWidth, rectHeight),
             cornerRadius = CornerRadius(radiusPx, radiusPx),
@@ -525,10 +528,9 @@ private fun MorphingMicStopGlyph(
         val cy = h / 2f
         val t = morph.coerceIn(0f, 1f)
 
-        // 麦克风胶囊 -> 停止圆角方块
         val micW = w * 0.36f
         val micH = h * 0.52f
-        val stopSide = minOf(w, h) * 0.60f
+        val stopSide = minOf(w, h) * 0.58f
 
         val rectW = micW + (stopSide - micW) * t
         val rectH = micH + (stopSide - micH) * t
@@ -546,7 +548,6 @@ private fun MorphingMicStopGlyph(
             cornerRadius = CornerRadius(corner, corner)
         )
 
-        // 麦克风支架弧线与底座，录音态淡出收起
         val micAccessoryAlpha = (1f - t * 1.45f).coerceIn(0f, 1f)
         if (micAccessoryAlpha > 0.01f) {
             val strokeW = (w * 0.10f).coerceIn(1.6f, 2.6f)
@@ -595,5 +596,182 @@ internal fun PlayGlyph(color: Color, sizeDp: Float) {
             close()
         }
         drawPath(path = path, color = color)
+    }
+}
+
+/** 极简返回箭头（2dp 圆头描边，匹配 HyperOS / Miuix 视觉规范）。 */
+@Composable
+internal fun BackIcon(color: Color, modifier: Modifier = Modifier.size(22.dp)) {
+    Canvas(modifier = modifier) {
+        val stroke = 2.dp.toPx()
+        val path = Path().apply {
+            moveTo(size.width * 0.64f, size.height * 0.20f)
+            lineTo(size.width * 0.34f, size.height * 0.50f)
+            lineTo(size.width * 0.64f, size.height * 0.80f)
+        }
+        drawPath(
+            path = path,
+            color = color,
+            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+    }
+}
+
+/** 极简编辑铅笔图标（2dp 圆头描边）。 */
+@Composable
+internal fun EditIcon(color: Color, modifier: Modifier = Modifier.size(20.dp)) {
+    Canvas(modifier = modifier) {
+        val stroke = 1.9.dp.toPx()
+        val w = size.width
+        val h = size.height
+        val path = Path().apply {
+            moveTo(w * 0.22f, h * 0.78f)
+            lineTo(w * 0.26f, h * 0.58f)
+            lineTo(w * 0.66f, h * 0.18f)
+            lineTo(w * 0.82f, h * 0.34f)
+            lineTo(w * 0.42f, h * 0.74f)
+            close()
+        }
+        drawPath(
+            path = path,
+            color = color,
+            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        drawLine(
+            color = color,
+            start = Offset(w * 0.56f, h * 0.28f),
+            end = Offset(w * 0.72f, h * 0.44f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+/** 极简竖向三点更多图标。 */
+@Composable
+internal fun MoreIcon(color: Color, modifier: Modifier = Modifier.size(22.dp)) {
+    Canvas(modifier = modifier) {
+        val r = 1.8.dp.toPx()
+        val cx = size.width / 2f
+        drawCircle(color = color, radius = r, center = Offset(cx, size.height * 0.24f))
+        drawCircle(color = color, radius = r, center = Offset(cx, size.height * 0.50f))
+        drawCircle(color = color, radius = r, center = Offset(cx, size.height * 0.76f))
+    }
+}
+
+/** 自动滚动图标：播放/暂停状态极简描边。 */
+@Composable
+internal fun AutoScrollIcon(
+    isScrolling: Boolean,
+    color: Color,
+    modifier: Modifier = Modifier.size(16.dp)
+) {
+    Canvas(modifier = modifier) {
+        val stroke = 1.8.dp.toPx()
+        val w = size.width
+        val h = size.height
+        if (isScrolling) {
+            drawLine(
+                color = color,
+                start = Offset(w * 0.34f, h * 0.22f),
+                end = Offset(w * 0.34f, h * 0.78f),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = color,
+                start = Offset(w * 0.66f, h * 0.22f),
+                end = Offset(w * 0.66f, h * 0.78f),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round
+            )
+        } else {
+            val path = Path().apply {
+                moveTo(w * 0.28f, h * 0.20f)
+                lineTo(w * 0.80f, h * 0.50f)
+                lineTo(w * 0.28f, h * 0.80f)
+                close()
+            }
+            drawPath(
+                path = path,
+                color = color,
+                style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+        }
+    }
+}
+
+/** 回到顶部图标。 */
+@Composable
+internal fun ToTopIcon(color: Color, modifier: Modifier = Modifier.size(16.dp)) {
+    Canvas(modifier = modifier) {
+        val stroke = 1.8.dp.toPx()
+        val w = size.width
+        val h = size.height
+        drawLine(
+            color = color,
+            start = Offset(w * 0.22f, h * 0.20f),
+            end = Offset(w * 0.78f, h * 0.20f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = color,
+            start = Offset(w * 0.50f, h * 0.82f),
+            end = Offset(w * 0.50f, h * 0.34f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        val path = Path().apply {
+            moveTo(w * 0.28f, h * 0.52f)
+            lineTo(w * 0.50f, h * 0.32f)
+            lineTo(w * 0.72f, h * 0.52f)
+        }
+        drawPath(
+            path = path,
+            color = color,
+            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+    }
+}
+
+/** 极简加号图标（2.2dp 圆头描边）。 */
+@Composable
+internal fun PlusIcon(color: Color, modifier: Modifier = Modifier.size(24.dp)) {
+    Canvas(modifier = modifier) {
+        val stroke = 2.2.dp.toPx()
+        val w = size.width
+        val h = size.height
+        drawLine(
+            color = color,
+            start = Offset(w * 0.50f, h * 0.20f),
+            end = Offset(w * 0.50f, h * 0.80f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = color,
+            start = Offset(w * 0.20f, h * 0.50f),
+            end = Offset(w * 0.80f, h * 0.50f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+/** 参数调节滑杆图标。 */
+@Composable
+internal fun TuneIcon(color: Color, modifier: Modifier = Modifier.size(16.dp)) {
+    Canvas(modifier = modifier) {
+        val stroke = 1.7.dp.toPx()
+        val w = size.width
+        val h = size.height
+        val y1 = h * 0.30f
+        val y2 = h * 0.70f
+        val r = 2.2.dp.toPx()
+        drawLine(color, Offset(w * 0.14f, y1), Offset(w * 0.86f, y1), stroke, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.14f, y2), Offset(w * 0.86f, y2), stroke, StrokeCap.Round)
+        drawCircle(color = color, radius = r, center = Offset(w * 0.36f, y1))
+        drawCircle(color = color, radius = r, center = Offset(w * 0.64f, y2))
     }
 }

@@ -2,9 +2,11 @@ package app.prompttake
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -32,14 +34,15 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import app.prompttake.ui.AppRoute
-import app.prompttake.ui.CloseProjectDialog
+import app.prompttake.ui.CreateProjectScreen
+import app.prompttake.ui.DeleteProjectDialog
 import app.prompttake.ui.DeleteSegmentDialog
 import app.prompttake.ui.EditSegmentDialog
 import app.prompttake.ui.ExportZipDialog
+import app.prompttake.ui.ProjectListScreen
 import app.prompttake.ui.ProjectScreen
 import app.prompttake.ui.PromptTakeTheme
 import app.prompttake.ui.RenameProjectDialog
-import app.prompttake.ui.StartScreen
 import app.prompttake.ui.TeleprompterScreen
 import app.prompttake.ui.TopBannerOverlay
 import app.prompttake.ui.appRouteTransitionSpec
@@ -59,7 +62,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT)
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
 
         val appStore = AppStore(applicationContext)
 
@@ -95,17 +104,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private fun requiredAudioPermissions(): Array<String> {
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        arrayOf(Manifest.permission.RECORD_AUDIO)
-    } else {
-        arrayOf(
-            Manifest.permission.RECORD_AUDIO,
-            Manifest.permission.WRITE_EXTERNAL_STORAGE,
-            Manifest.permission.READ_EXTERNAL_STORAGE
-        )
-    }
-}
+private fun requiredAudioPermissions(): Array<String> = arrayOf(Manifest.permission.RECORD_AUDIO)
 
 private fun requiredLegacyStoragePermissions(): Array<String> {
     return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -131,13 +130,16 @@ private fun PromptTakeRoot(
     val scope = rememberCoroutineScope()
     val systemDark = isSystemInDarkTheme()
 
-    var hasActiveProject by remember { mutableStateOf(appStore.loadHasActiveProject()) }
-    var projectName by remember { mutableStateOf(appStore.loadProjectName()) }
+    var projects by remember { mutableStateOf(appStore.loadProjects()) }
+    var activeProjectId by remember { mutableStateOf<String?>(null) }
+    var isCreatingProject by remember { mutableStateOf(false) }
+
     var draftProjectName by remember { mutableStateOf("") }
-    var rawScript by remember { mutableStateOf(appStore.loadRawScript()) }
-    var segments by remember { mutableStateOf(appStore.loadSegments()) }
+    var draftRawScript by remember { mutableStateOf("") }
+
     var settings by remember { mutableStateOf(appStore.loadSettings()) }
     var recordings by remember { mutableStateOf<Map<String, RecordingInfo>>(emptyMap()) }
+    var projectRecordedCounts by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
 
     var selectedSegmentId by remember { mutableStateOf<String?>(null) }
 
@@ -145,8 +147,8 @@ private fun PromptTakeRoot(
     var showSegmentDialog by remember { mutableStateOf(false) }
     var editingSegmentTarget by remember { mutableStateOf<ScriptSegment?>(null) }
     var deleteSegmentTarget by remember { mutableStateOf<ScriptSegment?>(null) }
-    var showRenameProjectDialog by remember { mutableStateOf(false) }
-    var showCloseProjectDialog by remember { mutableStateOf(false) }
+    var renameProjectTarget by remember { mutableStateOf<PromptProject?>(null) }
+    var deleteProjectTarget by remember { mutableStateOf<PromptProject?>(null) }
     var showExportZipDialog by remember { mutableStateOf(false) }
 
     // 录音与波形状态
@@ -171,6 +173,11 @@ private fun PromptTakeRoot(
     var pendingPermissionNeeded by remember { mutableStateOf<Array<String>>(emptyArray()) }
     var pendingPermissionDeniedMsg by remember { mutableStateOf("需要相关权限才能继续") }
 
+    val activeProject = remember(projects, activeProjectId) {
+        activeProjectId?.let { id -> projects.firstOrNull { it.id == id } }
+    }
+    val segments = activeProject?.segments.orEmpty()
+
     fun showBanner(text: String, tone: BannerTone = BannerTone.INFO) {
         bannerSeq += 1L
         bannerMessage = BannerMessage(id = bannerSeq, text = text, tone = tone)
@@ -186,6 +193,18 @@ private fun PromptTakeRoot(
         }
     }
 
+    fun updateProjects(updated: List<PromptProject>) {
+        projects = updated
+        appStore.saveProjects(updated)
+    }
+
+    fun updateActiveProject(transform: (PromptProject) -> PromptProject) {
+        val current = activeProject ?: return
+        val updatedProject = transform(current).copy(updatedAtMs = System.currentTimeMillis())
+        val updatedList = projects.map { if (it.id == current.id) updatedProject else it }
+        updateProjects(updatedList)
+    }
+
     fun stopPlayback() {
         audioPlayer.stop()
         playingSegmentName = null
@@ -193,12 +212,35 @@ private fun PromptTakeRoot(
         playbackDurationMs = 0L
     }
 
-    fun refreshRecordings() {
+    fun refreshAllProjectCounts(targetProjects: List<PromptProject> = projects) {
+        scope.launch {
+            val counts = withContext(Dispatchers.IO) {
+                val map = LinkedHashMap<String, Int>(targetProjects.size)
+                for (proj in targetProjects) {
+                    val recs = AudioStorage.listRecordings(context, proj.folderName)
+                    map[proj.id] = proj.segments.count { recs.containsKey(it.name) }
+                }
+                map
+            }
+            projectRecordedCounts = counts
+        }
+    }
+
+    fun refreshRecordingsForProject(project: PromptProject? = activeProject) {
+        if (project == null) {
+            recordings = emptyMap()
+            return
+        }
+        val expectedId = project.id
         scope.launch {
             val loaded = withContext(Dispatchers.IO) {
-                AudioStorage.listRecordings(context)
+                AudioStorage.listRecordings(context, project.folderName)
             }
-            recordings = loaded
+            if (activeProjectId == expectedId) {
+                recordings = loaded
+            }
+            val count = project.segments.count { loaded.containsKey(it.name) }
+            projectRecordedCounts = projectRecordedCounts + (expectedId to count)
         }
     }
 
@@ -214,10 +256,20 @@ private fun PromptTakeRoot(
     }
 
     LaunchedEffect(Unit) {
-        refreshRecordings()
+        refreshAllProjectCounts(projects)
     }
 
-    // 实时录音计时与振幅采样（协程随 isRecording 切换自动取消，停录不立刻清空以便波形收束淡出）
+    LaunchedEffect(activeProjectId) {
+        val proj = projects.firstOrNull { it.id == activeProjectId }
+        if (proj != null) {
+            refreshRecordingsForProject(proj)
+        } else {
+            recordings = emptyMap()
+            refreshAllProjectCounts(projects)
+        }
+    }
+
+    // 实时录音计时与振幅采样
     LaunchedEffect(isRecording) {
         if (!isRecording) {
             recordingElapsedMs = 0L
@@ -267,7 +319,8 @@ private fun PromptTakeRoot(
         pendingPermissionAction = null
         pendingPermissionNeeded = emptyArray()
         if (allGranted) {
-            refreshRecordings()
+            refreshRecordingsForProject()
+            refreshAllProjectCounts()
             action?.invoke()
         } else {
             showBanner(deniedMsg, BannerTone.ERROR)
@@ -309,6 +362,7 @@ private fun PromptTakeRoot(
     }
 
     fun stopAndSaveRecording(
+        project: PromptProject,
         segment: ScriptSegment,
         onSavedAndSwitchTo: ScriptSegment? = null
     ) {
@@ -325,6 +379,7 @@ private fun PromptTakeRoot(
                     try {
                         AudioStorage.saveRecording(
                             context = context,
+                            projectFolderName = project.folderName,
                             segmentName = segment.name,
                             tempFile = take.tempFile,
                             fallbackDurationMs = take.elapsedMs
@@ -335,19 +390,19 @@ private fun PromptTakeRoot(
                 }
                 isSaving = false
                 saveResult.onSuccess { info ->
-                    recordings = recordings + (info.name to info)
+                    val updatedMap = recordings + (info.name to info)
+                    recordings = updatedMap
+                    val count = project.segments.count { updatedMap.containsKey(it.name) }
+                    projectRecordedCounts = projectRecordedCounts + (project.id to count)
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     if (onSavedAndSwitchTo != null) {
                         selectedSegmentId = onSavedAndSwitchTo.id
                         showBanner(
-                            "已保存 ${info.fileName}，已切换至 ${onSavedAndSwitchTo.name}",
+                            "已保存，已切至 ${onSavedAndSwitchTo.name}",
                             BannerTone.SUCCESS
                         )
                     } else {
-                        showBanner(
-                            "已保存 ${AudioStorage.RELATIVE_DIR}${info.fileName}",
-                            BannerTone.SUCCESS
-                        )
+                        showBanner("已保存 ${info.fileName}", BannerTone.SUCCESS)
                     }
                 }.onFailure { err ->
                     showBanner("保存失败：${err.message ?: "未知错误"}", BannerTone.ERROR)
@@ -412,29 +467,28 @@ private fun PromptTakeRoot(
         newName: String,
         newText: String
     ) {
+        val project = activeProject ?: return
         if (target == null) {
             val created = ScriptSegment(
                 id = "seg_${System.currentTimeMillis()}",
                 name = newName,
                 text = newText
             )
-            val updated = segments + created
-            segments = updated
-            appStore.saveSegments(updated)
+            updateActiveProject { it.copy(segments = it.segments + created) }
             showSegmentDialog = false
             editingSegmentTarget = null
-            refreshRecordings()
+            refreshRecordingsForProject()
             showBanner("已新建分镜 $newName", BannerTone.SUCCESS)
             return
         }
 
         val nameChanged = target.name != newName
         if (!nameChanged) {
-            val updated = segments.map { seg ->
-                if (seg.id == target.id) seg.copy(text = newText) else seg
+            updateActiveProject { proj ->
+                proj.copy(segments = proj.segments.map { seg ->
+                    if (seg.id == target.id) seg.copy(text = newText) else seg
+                })
             }
-            segments = updated
-            appStore.saveSegments(updated)
             showSegmentDialog = false
             editingSegmentTarget = null
             showBanner("已保存分镜 $newName", BannerTone.SUCCESS)
@@ -444,27 +498,32 @@ private fun PromptTakeRoot(
         if (playingSegmentName == target.name) {
             stopPlayback()
         }
-        val hadRecording = recordings.containsKey(target.name)
+        val existingRecording = recordings[target.name]
         scope.launch {
-            val fileResult = if (hadRecording) {
+            val fileResult = if (existingRecording != null) {
                 withContext(Dispatchers.IO) {
-                    AudioStorage.renameRecording(context, target.name, newName)
+                    AudioStorage.renameRecording(
+                        context = context,
+                        projectFolderName = project.folderName,
+                        oldName = target.name,
+                        newName = newName
+                    )
                 }
             } else {
                 Result.success(Unit)
             }
 
             fileResult.onSuccess {
-                val updated = segments.map { seg ->
-                    if (seg.id == target.id) seg.copy(name = newName, text = newText) else seg
+                updateActiveProject { proj ->
+                    proj.copy(segments = proj.segments.map { seg ->
+                        if (seg.id == target.id) seg.copy(name = newName, text = newText) else seg
+                    })
                 }
-                segments = updated
-                appStore.saveSegments(updated)
                 showSegmentDialog = false
                 editingSegmentTarget = null
-                if (hadRecording) {
-                    refreshRecordings()
-                    showBanner("已更新分镜并重命名为 $newName.m4a", BannerTone.SUCCESS)
+                if (existingRecording != null) {
+                    refreshRecordingsForProject()
+                    showBanner("已更新并重命名为 $newName.m4a", BannerTone.SUCCESS)
                 } else {
                     showBanner("已更新分镜 $newName", BannerTone.SUCCESS)
                 }
@@ -475,21 +534,53 @@ private fun PromptTakeRoot(
     }
 
     fun performDeleteSegment(target: ScriptSegment) {
+        val project = activeProject ?: return
         if (playingSegmentName == target.name) {
             stopPlayback()
         }
-        val updated = segments.filterNot { it.id == target.id }
-        segments = updated
-        appStore.saveSegments(updated)
+        updateActiveProject { proj ->
+            proj.copy(segments = proj.segments.filterNot { it.id == target.id })
+        }
         if (selectedSegmentId == target.id) {
             selectedSegmentId = null
         }
+        val remaining = project.segments.filterNot { it.id == target.id }
+        val count = remaining.count { recordings.containsKey(it.name) }
+        projectRecordedCounts = projectRecordedCounts + (project.id to count)
         deleteSegmentTarget = null
-        showBanner("已删除分镜 ${target.name}（录音文件已保留）")
+        showBanner("已删除 ${target.name}")
+    }
+
+    fun performDeleteProject(target: PromptProject) {
+        deleteProjectTarget = null
+        if (activeProjectId == target.id) {
+            stopPlayback()
+            audioRecorder.cancel()
+            isRecording = false
+            recordingElapsedMs = 0L
+            waveformSamples = emptyList()
+            selectedSegmentId = null
+            activeProjectId = null
+            recordings = emptyMap()
+        }
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                AudioStorage.deleteProjectRecordings(
+                    context = context,
+                    projectFolderName = target.folderName,
+                    segmentNames = target.segments.map { it.name }
+                )
+            }
+            val updated = projects.filterNot { it.id == target.id }
+            updateProjects(updated)
+            projectRecordedCounts = projectRecordedCounts - target.id
+            showBanner("已删除项目「${target.name}」")
+        }
     }
 
     fun performExportAndShare(zipBaseName: String) {
-        if (isExporting || segments.isEmpty()) return
+        val project = activeProject ?: return
+        if (isExporting || project.segments.isEmpty()) return
         runWithPermissions(
             permissions = requiredLegacyStoragePermissions(),
             deniedMessage = "需要存储权限才能导出压缩包"
@@ -499,16 +590,16 @@ private fun PromptTakeRoot(
             showBanner("正在打包 $zipBaseName.zip...", BannerTone.LOADING)
             scope.launch {
                 val latestRecordings = withContext(Dispatchers.IO) {
-                    AudioStorage.listRecordings(context)
+                    AudioStorage.listRecordings(context, project.folderName)
                 }
                 recordings = latestRecordings
 
                 val exportResult = withContext(Dispatchers.IO) {
                     ProjectExporter.exportProjectZip(
                         context = context,
-                        projectName = projectName,
+                        projectName = project.name,
                         zipBaseName = zipBaseName,
-                        segments = segments,
+                        segments = project.segments,
                         recordings = latestRecordings
                     )
                 }
@@ -516,16 +607,10 @@ private fun PromptTakeRoot(
 
                 exportResult.onSuccess { result ->
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    showBanner(
-                        "已保存 ${result.displayPath}（含 ${result.includedAudioCount} 个音频）",
-                        BannerTone.SUCCESS
-                    )
+                    showBanner("已导出 ${result.fileName}", BannerTone.SUCCESS)
                     val shareAttempt = ProjectExporter.launchShareIntent(context, result)
                     shareAttempt.onFailure {
-                        showBanner(
-                            "压缩包已保存至 ${result.displayPath}，但无法打开系统分享",
-                            BannerTone.ERROR
-                        )
+                        showBanner("无法打开系统分享", BannerTone.ERROR)
                     }
                 }.onFailure { err ->
                     showBanner("打包失败：${err.message ?: "未知错误"}", BannerTone.ERROR)
@@ -537,7 +622,6 @@ private fun PromptTakeRoot(
     val activeIndex = selectedSegmentId?.let { id -> segments.indexOfFirst { it.id == id } } ?: -1
     val activeSegment = if (activeIndex in segments.indices) segments[activeIndex] else null
 
-    // 保留上一帧活跃分镜，使提词页退出转场期间画面连贯
     var lastRenderedSegment by remember { mutableStateOf<ScriptSegment?>(null) }
     var lastRenderedIndex by remember { mutableIntStateOf(0) }
     if (activeSegment != null) {
@@ -546,12 +630,12 @@ private fun PromptTakeRoot(
     }
 
     val currentRoute: AppRoute = when {
-        activeSegment != null -> AppRoute.TELEPROMPTER
-        !hasActiveProject -> AppRoute.START
-        else -> AppRoute.PROJECT
+        activeProject != null && activeSegment != null -> AppRoute.TELEPROMPTER
+        activeProject != null -> AppRoute.PROJECT
+        isCreatingProject -> AppRoute.CREATE_PROJECT
+        else -> AppRoute.HOME
     }
 
-    // 状态栏与导航栏图标配色随系统主题和暗色提词页同步切换
     val useDarkBarIcons = currentRoute != AppRoute.TELEPROMPTER && !systemDark
     SideEffect {
         onUpdateSystemBars(useDarkBarIcons)
@@ -567,6 +651,7 @@ private fun PromptTakeRoot(
         ) { route ->
             when (route) {
                 AppRoute.TELEPROMPTER -> {
+                    val currentProject = activeProject
                     val resolvedSegment = activeSegment ?: lastRenderedSegment
                     val resolvedIndex = if (activeSegment != null) {
                         activeIndex
@@ -574,7 +659,7 @@ private fun PromptTakeRoot(
                         lastRenderedIndex.coerceIn(0, (segments.size - 1).coerceAtLeast(0))
                     }
 
-                    if (resolvedSegment != null) {
+                    if (currentProject != null && resolvedSegment != null) {
                         val prevName = if (resolvedIndex > 0 && resolvedIndex - 1 in segments.indices) {
                             segments[resolvedIndex - 1].name
                         } else {
@@ -611,11 +696,11 @@ private fun PromptTakeRoot(
                             onBack = {
                                 if (!isCurrent) return@TeleprompterScreen
                                 if (isRecording) {
-                                    showBanner("正在录音中，请先停止保存或放弃")
+                                    showBanner("请先停止录音")
                                 } else if (!isSaving) {
                                     stopPlayback()
                                     selectedSegmentId = null
-                                    refreshRecordings()
+                                    refreshRecordingsForProject(currentProject)
                                 }
                             },
                             onSelectRelativeSegment = { delta ->
@@ -625,6 +710,7 @@ private fun PromptTakeRoot(
                                 val targetSeg = segments[nextIdx]
                                 if (isRecording) {
                                     stopAndSaveRecording(
+                                        project = currentProject,
                                         segment = resolvedSegment,
                                         onSavedAndSwitchTo = targetSeg
                                     )
@@ -652,7 +738,10 @@ private fun PromptTakeRoot(
                             },
                             onStopAndSaveRecord = {
                                 if (isCurrent) {
-                                    stopAndSaveRecording(segment = resolvedSegment)
+                                    stopAndSaveRecording(
+                                        project = currentProject,
+                                        segment = resolvedSegment
+                                    )
                                 }
                             },
                             onCancelRecord = {
@@ -674,77 +763,124 @@ private fun PromptTakeRoot(
                     }
                 }
 
-                AppRoute.START -> {
-                    StartScreen(
+                AppRoute.HOME -> {
+                    ProjectListScreen(
+                        projects = projects,
+                        recordedCounts = projectRecordedCounts,
+                        onOpenProject = { proj ->
+                            stopPlayback()
+                            selectedSegmentId = null
+                            activeProjectId = proj.id
+                        },
+                        onRequestCreateProject = {
+                            draftProjectName = ""
+                            draftRawScript = ""
+                            isCreatingProject = true
+                        },
+                        onRequestRenameProject = { proj ->
+                            renameProjectTarget = proj
+                        },
+                        onRequestDeleteProject = { proj ->
+                            deleteProjectTarget = proj
+                        }
+                    )
+                }
+
+                AppRoute.CREATE_PROJECT -> {
+                    CreateProjectScreen(
                         draftProjectName = draftProjectName,
-                        rawScript = rawScript,
+                        rawScript = draftRawScript,
                         onDraftProjectNameChange = { draftProjectName = it },
-                        onRawScriptChange = { text ->
-                            rawScript = text
-                            appStore.saveRawScript(text)
+                        onRawScriptChange = { draftRawScript = it },
+                        onBack = {
+                            isCreatingProject = false
                         },
                         onCreateProject = { nameInput, text ->
                             stopPlayback()
                             val parsed = ScriptParser.splitByBlankLines(text)
                             if (parsed.isEmpty()) {
-                                showBanner("稿件为空，未生成分镜", BannerTone.ERROR)
+                                showBanner("稿件为空", BannerTone.ERROR)
                             } else {
                                 val resolvedName = ScriptParser.sanitizeProjectName(nameInput)
                                     .ifEmpty { ScriptParser.defaultProjectName() }
-                                projectName = resolvedName
-                                rawScript = text
-                                segments = parsed
-                                hasActiveProject = true
-                                appStore.saveProjectName(resolvedName)
-                                appStore.saveRawScript(text)
-                                appStore.saveSegments(parsed)
-                                appStore.saveHasActiveProject(true)
-                                refreshRecordings()
-                                showBanner("已创建「$resolvedName」（共 ${parsed.size} 镜）", BannerTone.SUCCESS)
+                                val folderName = ScriptParser.makeUniqueProjectFolderName(
+                                    projectName = resolvedName,
+                                    existingFolderNames = projects.map { it.folderName }.toSet()
+                                )
+                                val now = System.currentTimeMillis()
+                                val newProject = PromptProject(
+                                    id = "proj_$now",
+                                    name = resolvedName,
+                                    folderName = folderName,
+                                    rawScript = text,
+                                    segments = parsed,
+                                    createdAtMs = now,
+                                    updatedAtMs = now
+                                )
+                                updateProjects(listOf(newProject) + projects)
+                                projectRecordedCounts = projectRecordedCounts + (newProject.id to 0)
+                                draftProjectName = ""
+                                draftRawScript = ""
+                                isCreatingProject = false
+                                selectedSegmentId = null
+                                activeProjectId = newProject.id
+                                showBanner("已创建「$resolvedName」", BannerTone.SUCCESS)
                             }
                         }
                     )
                 }
 
                 AppRoute.PROJECT -> {
-                    ProjectScreen(
-                        projectName = projectName,
-                        segments = segments,
-                        recordings = recordings,
-                        playingSegmentName = playingSegmentName,
-                        isExporting = isExporting,
-                        onRequestRenameProject = { showRenameProjectDialog = true },
-                        onRequestCloseProject = { showCloseProjectDialog = true },
-                        onRequestExportZip = {
-                            if (segments.isEmpty()) {
-                                showBanner("当前没有分镜可打包", BannerTone.ERROR)
-                            } else if (!isExporting) {
-                                showExportZipDialog = true
+                    val currentProject = activeProject
+                    if (currentProject != null) {
+                        ProjectScreen(
+                            projectName = currentProject.name,
+                            segments = currentProject.segments,
+                            recordings = recordings,
+                            playingSegmentName = playingSegmentName,
+                            isExporting = isExporting,
+                            onBack = {
+                                stopPlayback()
+                                selectedSegmentId = null
+                                activeProjectId = null
+                            },
+                            onRequestRenameProject = {
+                                renameProjectTarget = currentProject
+                            },
+                            onRequestDeleteProject = {
+                                deleteProjectTarget = currentProject
+                            },
+                            onRequestExportZip = {
+                                if (currentProject.segments.isEmpty()) {
+                                    showBanner("当前没有分镜可打包", BannerTone.ERROR)
+                                } else if (!isExporting) {
+                                    showExportZipDialog = true
+                                }
+                            },
+                            onRequestAddSegment = {
+                                editingSegmentTarget = null
+                                showSegmentDialog = true
+                            },
+                            onOpenSegment = { seg ->
+                                stopPlayback()
+                                selectedSegmentId = seg.id
+                            },
+                            onRequestEditSegment = { seg ->
+                                editingSegmentTarget = seg
+                                showSegmentDialog = true
+                            },
+                            onRequestDeleteSegment = { seg ->
+                                deleteSegmentTarget = seg
+                            },
+                            onTogglePlay = { seg ->
+                                togglePlayback(seg)
+                            },
+                            onRefreshRecordings = {
+                                refreshRecordingsForProject(currentProject)
+                                showBanner("已刷新状态")
                             }
-                        },
-                        onRequestAddSegment = {
-                            editingSegmentTarget = null
-                            showSegmentDialog = true
-                        },
-                        onOpenSegment = { seg ->
-                            stopPlayback()
-                            selectedSegmentId = seg.id
-                        },
-                        onRequestEditSegment = { seg ->
-                            editingSegmentTarget = seg
-                            showSegmentDialog = true
-                        },
-                        onRequestDeleteSegment = { seg ->
-                            deleteSegmentTarget = seg
-                        },
-                        onTogglePlay = { seg ->
-                            togglePlayback(seg)
-                        },
-                        onRefreshRecordings = {
-                            refreshRecordings()
-                            showBanner("已刷新录制状态")
-                        }
-                    )
+                        )
+                    }
                 }
             }
         }
@@ -756,7 +892,6 @@ private fun PromptTakeRoot(
         )
     }
 
-    // 统一动效弹窗组（入场 0.92→1 弹簧缩放+淡入，出场反向）
     val editTarget = editingSegmentTarget
     EditSegmentDialog(
         visible = showSegmentDialog,
@@ -773,30 +908,41 @@ private fun PromptTakeRoot(
         }
     )
 
-    val pendingDelete = deleteSegmentTarget
+    val pendingDeleteSeg = deleteSegmentTarget
     DeleteSegmentDialog(
-        segment = pendingDelete,
-        hasRecording = pendingDelete != null && recordings.containsKey(pendingDelete.name),
+        segment = pendingDeleteSeg,
+        hasRecording = pendingDeleteSeg != null && recordings.containsKey(pendingDeleteSeg.name),
         onDismiss = { deleteSegmentTarget = null },
         onConfirm = { target -> performDeleteSegment(target) }
     )
 
+    val pendingRenameProj = renameProjectTarget
     RenameProjectDialog(
-        visible = showRenameProjectDialog,
-        currentName = projectName.ifBlank { ScriptParser.defaultProjectName() },
-        onDismiss = { showRenameProjectDialog = false },
+        visible = pendingRenameProj != null,
+        currentName = pendingRenameProj?.name?.ifBlank { ScriptParser.defaultProjectName() }
+            ?: ScriptParser.defaultProjectName(),
+        onDismiss = { renameProjectTarget = null },
         onConfirm = { updatedName ->
-            projectName = updatedName
-            appStore.saveProjectName(updatedName)
-            showRenameProjectDialog = false
-            showBanner("项目名称已更新为「$updatedName」", BannerTone.SUCCESS)
+            val target = pendingRenameProj ?: return@RenameProjectDialog
+            val updatedList = projects.map { proj ->
+                if (proj.id == target.id) {
+                    proj.copy(name = updatedName, updatedAtMs = System.currentTimeMillis())
+                } else {
+                    proj
+                }
+            }
+            updateProjects(updatedList)
+            renameProjectTarget = null
+            showBanner("已重命名为「$updatedName」", BannerTone.SUCCESS)
         }
     )
 
+    val currentProject = activeProject
     val recordedCount = segments.count { recordings.containsKey(it.name) }
     ExportZipDialog(
-        visible = showExportZipDialog,
-        projectName = projectName.ifBlank { ScriptParser.defaultProjectName() },
+        visible = showExportZipDialog && currentProject != null,
+        projectName = currentProject?.name?.ifBlank { ScriptParser.defaultProjectName() }
+            ?: ScriptParser.defaultProjectName(),
         totalSegments = segments.size,
         recordedCount = recordedCount,
         onDismiss = { showExportZipDialog = false },
@@ -806,26 +952,11 @@ private fun PromptTakeRoot(
         }
     )
 
-    CloseProjectDialog(
-        visible = showCloseProjectDialog,
-        projectName = projectName,
-        onDismiss = { showCloseProjectDialog = false },
-        onConfirm = {
-            stopPlayback()
-            audioRecorder.cancel()
-            isRecording = false
-            recordingElapsedMs = 0L
-            waveformSamples = emptyList()
-            selectedSegmentId = null
-            lastRenderedSegment = null
-            hasActiveProject = false
-            projectName = ""
-            draftProjectName = ""
-            rawScript = ""
-            segments = emptyList()
-            appStore.clearProject()
-            showCloseProjectDialog = false
-            showBanner("已关闭项目，已录音频保留在 ${AudioStorage.RELATIVE_DIR}")
-        }
+    val pendingDeleteProj = deleteProjectTarget
+    DeleteProjectDialog(
+        project = pendingDeleteProj,
+        recordedCount = pendingDeleteProj?.let { projectRecordedCounts[it.id] ?: 0 } ?: 0,
+        onDismiss = { deleteProjectTarget = null },
+        onConfirm = { target -> performDeleteProject(target) }
     )
 }

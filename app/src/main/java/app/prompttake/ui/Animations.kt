@@ -122,7 +122,8 @@ object PromptMotion {
  * 顶层页面路由枚举，用于方向感知的页面转场动画。
  */
 enum class AppRoute(val depth: Int) {
-    START(0),
+    HOME(0),
+    CREATE_PROJECT(1),
     PROJECT(1),
     TELEPROMPTER(2)
 }

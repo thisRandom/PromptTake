@@ -38,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton as M3OutlinedButton
 import androidx.compose.material3.Scaffold as M3Scaffold
 import androidx.compose.material3.Slider as M3Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface as M3Surface
 import androidx.compose.material3.Text as M3Text
 import androidx.compose.material3.TextButton as M3TextButton
@@ -558,12 +559,15 @@ fun TeleprompterScreen(
                                         color = PromptTextSecondary,
                                         modifier = Modifier.width(62.dp)
                                     )
+                                    val speedSlider = remember {
+                                        SliderState(settings.scrollSpeedDpPerSec, trackRange = 15f..150f)
+                                    }
+                                    speedSlider.value = settings.scrollSpeedDpPerSec
                                     M3Slider(
-                                        value = settings.scrollSpeedDpPerSec,
+                                        state = speedSlider,
                                         onValueChange = {
                                             onSettingsChange(settings.copy(scrollSpeedDpPerSec = it))
                                         },
-                                        valueRange = 15f..150f,
                                         modifier = Modifier
                                             .weight(1f)
                                             .height(30.dp)
@@ -584,12 +588,15 @@ fun TeleprompterScreen(
                                         color = PromptTextSecondary,
                                         modifier = Modifier.width(62.dp)
                                     )
+                                    val fontSlider = remember {
+                                        SliderState(settings.fontSizeSp, trackRange = 24f..64f)
+                                    }
+                                    fontSlider.value = settings.fontSizeSp
                                     M3Slider(
-                                        value = settings.fontSizeSp,
+                                        state = fontSlider,
                                         onValueChange = {
                                             onSettingsChange(settings.copy(fontSizeSp = it))
                                         },
-                                        valueRange = 24f..64f,
                                         modifier = Modifier
                                             .weight(1f)
                                             .height(30.dp)

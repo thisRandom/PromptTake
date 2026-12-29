@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text as M3Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -56,7 +57,7 @@ fun RecordingWaveformStrip(
     var retainedSamples by remember {
         mutableStateOf(List(DEFAULT_WAVEFORM_BAR_COUNT) { 0.06f })
     }
-    var retainedElapsedMs by remember { mutableStateOf(0L) }
+    var retainedElapsedMs by remember { mutableLongStateOf(0L) }
 
     if (isRecording) {
         if (amplitudes.isNotEmpty()) {

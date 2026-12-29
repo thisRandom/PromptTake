@@ -209,7 +209,7 @@ fun EditSegmentDialog(
             val nameHelper = when {
                 sanitized.isEmpty() -> "镜名不能为空，且不能仅包含特殊字符"
                 isDuplicate -> "已存在同名分镜，请换一个名称"
-                !isCreate && retainedHasRecording && sanitized != activeSegment?.name ->
+                !isCreate && retainedHasRecording && sanitized != activeSegment.name ->
                     "保存后将同步重命名为 ${AudioStorage.RELATIVE_DIR}$sanitized.m4a"
                 else -> "文件名：${AudioStorage.RELATIVE_DIR}$sanitized.m4a"
             }

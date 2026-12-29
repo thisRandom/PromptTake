@@ -65,11 +65,11 @@ PromptTake 的界面与动效围绕 **「克制、有质感、不干扰录制」
 
 ## 技术栈与构建要求
 
-- **语言与框架**：Kotlin `2.4.20` · Jetpack Compose（BOM `2026.09.00`）
+- **语言与框架**：Kotlin `2.4.20` · Jetpack Compose（BOM `2026.12.00`）
 - **UI 组件库**：[Miuix](https://github.com/compose-miuix-ui/miuix) `0.9.4`（`top.yukonga.miuix.kmp:miuix-ui-android:0.9.4`）+ Material 3 兜底
 - **构建工具链**：AGP `9.4.1` · Gradle `9.7.1` · JDK `17+`
-- **Android SDK**：`minSdk = 26`（Android 8.0）· `compileSdk = 37` · `targetSdk = 37`
-- **IDE**：Android Studio（支持 AGP 9.4+ 与 SDK 37 的最新版本）
+- **Android SDK**：`minSdk = 26`（Android 8.0）· `compileSdk = 37.2` · `targetSdk = 37`
+- **IDE**：Android Studio（支持 AGP 9.4+ 与 SDK 37.2 的最新版本）
 
 ### 本地编译步骤
 
@@ -154,8 +154,8 @@ PromptTake's UI and motion system is designed to feel refined, tactile, and dist
 
 ## Tech Stack & Build Requirements
 
-- **Stack**: Kotlin `2.4.20`, Jetpack Compose (BOM `2026.09.00`), [Miuix](https://github.com/compose-miuix-ui/miuix) `0.9.4` (`top.yukonga.miuix.kmp:miuix-ui-android:0.9.4`), Material 3 fallback
-- **Toolchain**: Android Studio (supporting AGP 9.4+ / SDK 37), JDK `17+`, AGP `9.4.1`, Gradle `9.7.1`, `minSdk = 26`, `compileSdk = 37`, `targetSdk = 37`
+- **Stack**: Kotlin `2.4.20`, Jetpack Compose (BOM `2026.12.00`), [Miuix](https://github.com/compose-miuix-ui/miuix) `0.9.4` (`top.yukonga.miuix.kmp:miuix-ui-android:0.9.4`), Material 3 fallback
+- **Toolchain**: Android Studio (supporting AGP 9.4+ / SDK 37.2), JDK `17+`, AGP `9.4.1`, Gradle `9.7.1`, `minSdk = 26`, `compileSdk = 37.2`, `targetSdk = 37`
 - **Gradle Wrapper Note**: Binary `gradle-wrapper.jar` is intentionally excluded from Git. Open the project in Android Studio to sync automatically, or run `gradle wrapper` locally if you need `./gradlew`.
 
 ## Privacy

@@ -2,6 +2,7 @@ package app.prompttake
 
 import android.content.Context
 import android.net.Uri
+import androidx.core.content.edit
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
@@ -178,7 +179,7 @@ class AppStore(context: Context) {
     }
 
     fun saveHasActiveProject(active: Boolean) {
-        prefs.edit().putBoolean(KEY_HAS_ACTIVE_PROJECT, active).apply()
+        prefs.edit { putBoolean(KEY_HAS_ACTIVE_PROJECT, active) }
     }
 
     fun loadProjectName(): String {
@@ -186,13 +187,13 @@ class AppStore(context: Context) {
     }
 
     fun saveProjectName(name: String) {
-        prefs.edit().putString(KEY_PROJECT_NAME, name).apply()
+        prefs.edit { putString(KEY_PROJECT_NAME, name) }
     }
 
     fun loadRawScript(): String = prefs.getString(KEY_RAW_SCRIPT, "") ?: ""
 
     fun saveRawScript(raw: String) {
-        prefs.edit().putString(KEY_RAW_SCRIPT, raw).apply()
+        prefs.edit { putString(KEY_RAW_SCRIPT, raw) }
     }
 
     fun loadSegments(): List<ScriptSegment> {
@@ -224,16 +225,16 @@ class AppStore(context: Context) {
             obj.put("text", segment.text)
             array.put(obj)
         }
-        prefs.edit().putString(KEY_SEGMENTS_JSON, array.toString()).apply()
+        prefs.edit { putString(KEY_SEGMENTS_JSON, array.toString()) }
     }
 
     fun clearProject() {
-        prefs.edit()
-            .putBoolean(KEY_HAS_ACTIVE_PROJECT, false)
-            .remove(KEY_PROJECT_NAME)
-            .remove(KEY_RAW_SCRIPT)
-            .remove(KEY_SEGMENTS_JSON)
-            .apply()
+        prefs.edit {
+            putBoolean(KEY_HAS_ACTIVE_PROJECT, false)
+            remove(KEY_PROJECT_NAME)
+            remove(KEY_RAW_SCRIPT)
+            remove(KEY_SEGMENTS_JSON)
+        }
     }
 
     fun loadSettings(): TeleprompterSettings {
@@ -246,10 +247,10 @@ class AppStore(context: Context) {
     }
 
     fun saveSettings(settings: TeleprompterSettings) {
-        prefs.edit()
-            .putFloat(KEY_FONT_SIZE, settings.fontSizeSp.coerceIn(24f, 64f))
-            .putFloat(KEY_SCROLL_SPEED, settings.scrollSpeedDpPerSec.coerceIn(15f, 150f))
-            .apply()
+        prefs.edit {
+            putFloat(KEY_FONT_SIZE, settings.fontSizeSp.coerceIn(24f, 64f))
+            putFloat(KEY_SCROLL_SPEED, settings.scrollSpeedDpPerSec.coerceIn(15f, 150f))
+        }
     }
 
     companion object {

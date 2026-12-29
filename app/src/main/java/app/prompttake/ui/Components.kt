@@ -178,6 +178,8 @@ fun TopBannerOverlay(
     }
 }
 
+private data class PillState(val playing: Boolean, val durationMs: Long?)
+
 /**
  * 分镜录制状态胶囊：未录 / 已录 / 播放中切换时带缩放+淡入过渡与颜色渐变。
  */
@@ -188,11 +190,7 @@ fun StatusPill(
     modifier: Modifier = Modifier
 ) {
     val colors = MiuixTheme.colorScheme
-    val stateKey = when {
-        isPlaying -> "playing"
-        recording != null -> "recorded_${recording.durationMs}"
-        else -> "unrecorded"
-    }
+    val state = PillState(isPlaying, recording?.durationMs)
     val dotColor by animateColorAsState(
         targetValue = when {
             isPlaying -> colors.primary
@@ -213,7 +211,7 @@ fun StatusPill(
     )
 
     AnimatedContent(
-        targetState = stateKey,
+        targetState = state,
         transitionSpec = {
             ContentTransform(
                 targetContentEnter = scaleIn(
@@ -228,10 +226,10 @@ fun StatusPill(
         },
         modifier = modifier,
         label = "status_pill_transition"
-    ) { _ ->
+    ) { status ->
         val label = when {
-            isPlaying -> "播放中"
-            recording != null -> "已录 ${ScriptParser.formatDuration(recording.durationMs)}"
+            status.playing -> "播放中"
+            status.durationMs != null -> "已录 ${ScriptParser.formatDuration(status.durationMs)}"
             else -> "未录"
         }
         Row(
@@ -252,12 +250,12 @@ fun StatusPill(
                 text = label,
                 style = TextStyle(
                     fontSize = 12.sp,
-                    fontWeight = if (recording != null || isPlaying) FontWeight.Medium else FontWeight.Normal,
+                    fontWeight = if (status.durationMs != null || status.playing) FontWeight.Medium else FontWeight.Normal,
                     fontFeatureSettings = "tnum"
                 ),
                 color = when {
-                    isPlaying -> colors.primary
-                    recording != null -> colors.onSurfaceContainer
+                    status.playing -> colors.primary
+                    status.durationMs != null -> colors.onSurfaceContainer
                     else -> colors.onSurfaceVariantSummary
                 }
             )

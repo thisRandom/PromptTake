@@ -29,6 +29,8 @@ captures/
 # Keystores / Signing
 *.jks
 *.keystore
+build-signed.ps1
+build-signed.cmd
 
 # OS / Editor clutter
 .DS_Store

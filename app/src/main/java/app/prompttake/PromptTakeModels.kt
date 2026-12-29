@@ -40,7 +40,8 @@ data class RecordingInfo(
 
 data class TeleprompterSettings(
     val fontSizeSp: Float = 36f,
-    val scrollSpeedDpPerSec: Float = 45f
+    val scrollSpeedDpPerSec: Float = 45f,
+    val autoScrollEnabled: Boolean = false
 )
 
 enum class BannerTone {
@@ -332,9 +333,11 @@ class AppStore(context: Context) {
     fun loadSettings(): TeleprompterSettings {
         val fontSize = prefs.getFloat(KEY_FONT_SIZE, 36f).coerceIn(24f, 64f)
         val speed = prefs.getFloat(KEY_SCROLL_SPEED, 45f).coerceIn(15f, 150f)
+        val autoScroll = prefs.getBoolean(KEY_AUTO_SCROLL, false)
         return TeleprompterSettings(
             fontSizeSp = fontSize,
-            scrollSpeedDpPerSec = speed
+            scrollSpeedDpPerSec = speed,
+            autoScrollEnabled = autoScroll
         )
     }
 
@@ -342,6 +345,7 @@ class AppStore(context: Context) {
         prefs.edit {
             putFloat(KEY_FONT_SIZE, settings.fontSizeSp.coerceIn(24f, 64f))
             putFloat(KEY_SCROLL_SPEED, settings.scrollSpeedDpPerSec.coerceIn(15f, 150f))
+            putBoolean(KEY_AUTO_SCROLL, settings.autoScrollEnabled)
         }
     }
 
@@ -354,5 +358,6 @@ class AppStore(context: Context) {
         private const val KEY_SEGMENTS_JSON = "segments_json"
         private const val KEY_FONT_SIZE = "font_size_sp"
         private const val KEY_SCROLL_SPEED = "scroll_speed_dp"
+        private const val KEY_AUTO_SCROLL = "auto_scroll_enabled"
     }
 }

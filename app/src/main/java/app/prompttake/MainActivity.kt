@@ -758,6 +758,11 @@ private fun PromptTakeRoot(
                                 if (isCurrent) {
                                     togglePlayback(resolvedSegment)
                                 }
+                            },
+                            onShowHint = { text ->
+                                if (isCurrent) {
+                                    showBanner(text)
+                                }
                             }
                         )
                     }

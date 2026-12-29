@@ -110,7 +110,8 @@ fun TeleprompterScreen(
     onStopAndSaveRecord: () -> Unit,
     onCancelRecord: () -> Unit,
     onReRecord: () -> Unit,
-    onTogglePlay: () -> Unit
+    onTogglePlay: () -> Unit,
+    onShowHint: (String) -> Unit = {}
 ) {
     // 提词页面保持屏幕常亮，退出后恢复原状
     val view = LocalView.current
@@ -127,7 +128,8 @@ fun TeleprompterScreen(
     // 每镜独立持有 ScrollState，切镜退场时保留各自滚动位置不闪跳
     val activeScrollState = remember(segment.id) { ScrollState(0) }
     val scope = rememberCoroutineScope()
-    var isAutoScrolling by remember(segment.id) { mutableStateOf(false) }
+    val autoScrollEnabled = settings.autoScrollEnabled
+    val isActivelyScrolling = isRecording && autoScrollEnabled
     var showSliders by remember { mutableStateOf(false) }
 
     val density = LocalDensity.current
@@ -152,20 +154,14 @@ fun TeleprompterScreen(
         }
     }
 
-    LaunchedEffect(isRecording) {
-        if (!isRecording) {
-            isAutoScrolling = false
-        }
-    }
-
-    // 兼容手动拖拽的平滑定速自动滚动
-    LaunchedEffect(isAutoScrolling, activeScrollState) {
-        if (!isAutoScrolling) return@LaunchedEffect
+    // 仅在开启自动滚动且处于录音中时按帧推进滚动，停录自动停止但保留开关状态
+    LaunchedEffect(isActivelyScrolling, activeScrollState, scrollResetToken) {
+        if (!isActivelyScrolling) return@LaunchedEffect
         var lastNanos = 0L
         var exactScroll = activeScrollState.value.toFloat()
         var lastApplied = activeScrollState.value
 
-        while (isActive && isAutoScrolling) {
+        while (isActive && isActivelyScrolling) {
             val dt = withFrameNanos { frameNanos ->
                 if (lastNanos == 0L) {
                     lastNanos = frameNanos
@@ -192,7 +188,6 @@ fun TeleprompterScreen(
             if (max <= 0f) continue
 
             if (exactScroll >= max) {
-                isAutoScrolling = false
                 break
             }
 
@@ -457,14 +452,20 @@ fun TeleprompterScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    val scrollBg = if (isAutoScrolling) {
+                                    val scrollBg = if (autoScrollEnabled) {
                                         colors.primary.copy(alpha = 0.20f)
                                     } else {
                                         colors.secondaryVariant
                                     }
-                                    val scrollFg = if (isAutoScrolling) colors.primary else colors.onSecondaryVariant
+                                    val scrollFg = if (autoScrollEnabled) colors.primary else colors.onSecondaryVariant
                                     MiuixButton(
-                                        onClick = { isAutoScrolling = !isAutoScrolling },
+                                        onClick = {
+                                            val next = !autoScrollEnabled
+                                            onSettingsChange(settings.copy(autoScrollEnabled = next))
+                                            if (next) {
+                                                onShowHint("已开启自动滚动，开始录制后文本将自动滚动")
+                                            }
+                                        },
                                         cornerRadius = 14.dp,
                                         minWidth = 0.dp,
                                         minHeight = 38.dp,
@@ -477,10 +478,10 @@ fun TeleprompterScreen(
                                             .height(38.dp)
                                             .pressBounce()
                                     ) {
-                                        AutoScrollIcon(isScrolling = isAutoScrolling, color = scrollFg)
+                                        AutoScrollIcon(isScrolling = autoScrollEnabled, color = scrollFg)
                                         Spacer(modifier = Modifier.width(6.dp))
                                         MiuixText(
-                                            text = if (isAutoScrolling) "暂停滚动" else "自动滚动",
+                                            text = if (autoScrollEnabled) "自动滚动：开" else "自动滚动",
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.Medium,
                                             color = scrollFg,
@@ -646,10 +647,7 @@ fun TeleprompterScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         MiuixButton(
-                                            onClick = {
-                                                isAutoScrolling = false
-                                                onCancelRecord()
-                                            },
+                                            onClick = onCancelRecord,
                                             enabled = !isSaving,
                                             cornerRadius = 16.dp,
                                             minWidth = 0.dp,
@@ -769,7 +767,6 @@ fun TeleprompterScreen(
                                 hasExistingRecording = hasExisting,
                                 onClick = {
                                     if (isRecording) {
-                                        isAutoScrolling = false
                                         onStopAndSaveRecord()
                                     } else if (hasExisting) {
                                         onReRecord()
@@ -800,10 +797,7 @@ fun TeleprompterScreen(
                                         primaryLabel = "上一镜",
                                         secondaryLabel = prevSegmentName,
                                         enabled = canGoPrev,
-                                        onClick = {
-                                            isAutoScrolling = false
-                                            onSelectRelativeSegment(-1)
-                                        },
+                                        onClick = { onSelectRelativeSegment(-1) },
                                         modifier = Modifier
                                             .weight(1f)
                                             .height(58.dp)
@@ -813,10 +807,7 @@ fun TeleprompterScreen(
                                         primaryLabel = "下一镜",
                                         secondaryLabel = nextSegmentName,
                                         enabled = canGoNext,
-                                        onClick = {
-                                            isAutoScrolling = false
-                                            onSelectRelativeSegment(1)
-                                        },
+                                        onClick = { onSelectRelativeSegment(1) },
                                         modifier = Modifier
                                             .weight(1f)
                                             .height(58.dp)
